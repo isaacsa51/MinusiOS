@@ -16,6 +16,9 @@ class BudgetPeriodViewModel {
     var formStartDate = Date()
     var formEndDate = Calendar.current.date(byAdding: .month, value: 1, to: Date()) ?? Date()
     var formCurrency: Currency = Currency.all.first { $0.code == "MXN" } ?? Currency.all[0]
+    /// An open budget takes only a total and a start date — no end, no
+    /// duration — and keeps running until the user replaces it.
+    var formIsOpenPeriod = false
     var formRemainingStrategy: RemainingBudgetStrategy = .SPLIT_EQUALLY
     var formDailyBudgetMode: DailyBudgetMode = .DYNAMIC
     /// 0 = amount, dates and currency. 1 = budget behaviour.
@@ -30,7 +33,16 @@ class BudgetPeriodViewModel {
     /// "Previous values" shortcut on step one.
     private(set) var previousPeriod: PeriodKey?
 
-    var selectedSplitMode: BudgetPeriod = .daily
+    /// What the user last picked in the split picker. Read `selectedSplitMode`
+    /// instead — an open budget overrides it.
+    private(set) var storedSplitMode: BudgetPeriod = .daily
+
+    /// The window the pill shows. An open budget has no picker and always
+    /// shows its balance, so a choice persisted while a fixed period was
+    /// active is ignored — the same rule as Android's `resolveViewPeriod`.
+    var selectedSplitMode: BudgetPeriod {
+        activePeriod?.periodType == .open ? .open : storedSplitMode
+    }
     private(set) var spentInSplit: Decimal = 0
     private(set) var spentInPeriod: Decimal = 0
     private var spentBeforeToday: Decimal = 0
@@ -73,7 +85,7 @@ class BudgetPeriodViewModel {
         self.splitModePreferenceRepository = splitModePreferenceRepo
         self.reservedChargesPreferenceRepository = reservedChargesPreferenceRepo
         if let saved = splitModePreferenceRepo.getSelectedSplitMode() {
-            self.selectedSplitMode = saved
+            self.storedSplitMode = saved
         }
         observeSplitModeChanges()
         observeReservedChargesChanges()
@@ -97,9 +109,9 @@ class BudgetPeriodViewModel {
             Task { @MainActor [weak self] in
                 guard let self,
                       let mode = self.splitModePreferenceRepository.getSelectedSplitMode(),
-                      mode != self.selectedSplitMode
+                      mode != self.storedSplitMode
                 else { return }
-                self.selectedSplitMode = mode
+                self.storedSplitMode = mode
                 await self.loadSpending()
             }
         }
@@ -129,6 +141,7 @@ class BudgetPeriodViewModel {
         case .weekly: return String(localized: "This week")
         case .biweekly: return String(localized: "This biweekly period")
         case .monthly: return String(localized: "This month")
+        case .open: return String(localized: "Balance")
         }
     }
 
@@ -406,6 +419,7 @@ class BudgetPeriodViewModel {
         case .weekly: return String(localized: "Budget for this week (\(windowDays) days)")
         case .biweekly: return String(localized: "Budget for these two weeks (\(windowDays) days)")
         case .monthly: return String(localized: "Budget for this period (\(windowDays) days)")
+        case .open: return String(localized: "Budget available")
         }
     }
 
@@ -453,8 +467,11 @@ class BudgetPeriodViewModel {
         previousPeriod = try? await periodRepository.getAllPeriods().first
     }
 
-    /// Number of days the form currently spans, inclusive of both ends.
+    /// Number of days the form currently spans, inclusive of both ends. An
+    /// open budget has no span yet: it starts at one day and grows with its
+    /// horizon.
     var formDurationDays: Int {
+        guard !formIsOpenPeriod else { return 1 }
         let calendar = Calendar.current
         let days = calendar.dateComponents(
             [.day],
@@ -481,6 +498,7 @@ class BudgetPeriodViewModel {
             byAdding: .day, value: max(1, previous.daysInPeriod) - 1, to: today
         ) ?? today
 
+        formIsOpenPeriod = previous.periodType == .open
         formCurrency = Currency.find(byCode: previous.currency) ?? formCurrency
         formRemainingStrategy = previous.remainingStrategy
         formDailyBudgetMode = previous.dailyMode
@@ -500,7 +518,8 @@ class BudgetPeriodViewModel {
             windowStart = calendar.date(byAdding: .day, value: -6, to: startOfToday) ?? startOfToday
         case .biweekly:
             windowStart = calendar.date(byAdding: .day, value: -13, to: startOfToday) ?? startOfToday
-        case .monthly:
+        // Both span the whole period, so spending is counted from its start.
+        case .monthly, .open:
             windowStart = period.startDate
         }
 
@@ -548,7 +567,7 @@ class BudgetPeriodViewModel {
     }
 
     func updateSplitMode(_ mode: BudgetPeriod) {
-        selectedSplitMode = mode
+        storedSplitMode = mode
         splitModePreferenceRepository.setSelectedSplitMode(mode)
         Task { await loadSpending() }
     }
@@ -565,9 +584,9 @@ class BudgetPeriodViewModel {
 
         let settings = BudgetSettings(
             totalBudget: amount,
-            period: .monthly,
+            period: formIsOpenPeriod ? .open : .monthly,
             startDate: formStartDate,
-            endDate: formEndDate,
+            endDate: formIsOpenPeriod ? nil : formEndDate,
             currency: formCurrency.code,
             daysInPeriod: formDurationDays,
             remainingBudgetStrategy: formRemainingStrategy,
@@ -622,6 +641,7 @@ class BudgetPeriodViewModel {
         formStartDate = Date()
         formEndDate = Calendar.current.date(byAdding: .month, value: 1, to: Date()) ?? Date()
         formCurrency = Currency.all.first { $0.code == "MXN" } ?? Currency.all[0]
+        formIsOpenPeriod = false
         formRemainingStrategy = .SPLIT_EQUALLY
         formDailyBudgetMode = .DYNAMIC
         formStep = 0
@@ -635,6 +655,7 @@ class BudgetPeriodViewModel {
         formatter.maximumFractionDigits = 2
         formBudgetAmount = formatter.string(from: period.totalBudget as NSDecimalNumber) ?? ""
         formStartDate = period.startDate
+        formIsOpenPeriod = period.periodType == .open
         formEndDate = period.effectiveEndDate
         formCurrency = Currency.find(byCode: period.currency) ?? Currency.all[0]
         formRemainingStrategy = period.remainingStrategy

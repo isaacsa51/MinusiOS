@@ -61,7 +61,16 @@ struct PeriodKey: Identifiable {
 }
 
 extension PeriodKey {
-    var effectiveEndDate: Date {
+    var effectiveEndDate: Date { effectiveEndDate(asOf: Date()) }
+
+    func effectiveEndDate(asOf referenceDate: Date) -> Date {
+        // An open period's horizon rolls with today, so everything scoped to
+        // "this period" — the heatmap, the analytics range, the reserve window
+        // — keeps covering what has actually happened.
+        if periodType == .open {
+            return Swift.max(endDate ?? referenceDate, referenceDate)
+        }
+
         if let endDate { return endDate }
         // `daysInPeriod` is this period's already-resolved length. Routing
         // through BudgetSettings would re-apply its create-time rule of
@@ -81,7 +90,10 @@ extension PeriodKey {
         case .daily: multiplier = 1
         case .weekly: multiplier = 7
         case .biweekly: multiplier = 14
-        case .monthly: multiplier = totalDays
+        // Both cover the whole period: `monthly` because that is what the
+        // period is, `open` because an open budget shows its balance rather
+        // than a slice of it.
+        case .monthly, .open: multiplier = totalDays
         }
         return min(multiplier, totalDays)
     }

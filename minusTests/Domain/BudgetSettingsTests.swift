@@ -41,4 +41,75 @@ struct BudgetSettingsTests {
         let expected = Calendar.current.date(byAdding: .day, value: 4, to: start)!
         #expect(settings.getPeriodEndDate() == expected)
     }
+
+    // MARK: - Open budgets
+
+    private func day(_ year: Int, _ month: Int, _ dayOfMonth: Int) -> Date {
+        Calendar.current.date(from: DateComponents(year: year, month: month, day: dayOfMonth))!
+    }
+
+    @Test func anOpenBudgetEndsTodayWhenItHasNoEndDate() {
+        let settings = BudgetSettings(
+            totalBudget: 5000, period: .open, startDate: day(2026, 10, 1), endDate: nil
+        )
+        let today = day(2026, 12, 3)
+
+        // The horizon rolls: an open budget hasn't ended, so "the end" is today.
+        #expect(settings.getPeriodEndDate(today: today) == today)
+    }
+
+    @Test func anOpenBudgetsHorizonNeverFallsBehindToday() {
+        let settings = BudgetSettings(
+            totalBudget: 5000, period: .open, startDate: day(2026, 10, 1),
+            endDate: day(2026, 11, 1)
+        )
+        let today = day(2026, 12, 3)
+
+        // A stale stored horizon must not shrink the period to the past.
+        #expect(settings.getPeriodEndDate(today: today) == today)
+    }
+
+    @Test func anOpenBudgetsStoredHorizonWinsWhenItIsStillAhead() {
+        let future = day(2027, 1, 15)
+        let settings = BudgetSettings(
+            totalBudget: 5000, period: .open, startDate: day(2026, 10, 1), endDate: future
+        )
+
+        #expect(settings.getPeriodEndDate(today: day(2026, 12, 3)) == future)
+    }
+
+    @Test func anOpenBudgetIsConfiguredWithoutAnEndDate() {
+        let open = BudgetSettings(totalBudget: 5000, period: .open, startDate: Date(), endDate: nil)
+        let monthly = BudgetSettings(totalBudget: 5000, period: .monthly, startDate: Date(), endDate: nil)
+
+        #expect(open.isConfigured)
+        #expect(!monthly.isConfigured)
+    }
+
+    @Test func anOpenBudgetAlwaysSplitsDynamically() {
+        let settings = BudgetSettings(
+            totalBudget: 5000, period: .open, startDate: Date(), endDate: nil,
+            dailyBudgetMode: .CARRY_OVER
+        )
+
+        // There is no fixed span to carry over across, so the stored mode is
+        // ignored rather than producing a nonsense daily figure.
+        #expect(settings.effectiveDailyBudgetMode == .DYNAMIC)
+        #expect(settings.dailyBudgetMode == .CARRY_OVER)
+    }
+
+    @Test func anOpenBudgetWithoutAHorizonIsOneDayLong() {
+        let settings = BudgetSettings(
+            totalBudget: 5000, period: .open, startDate: day(2026, 10, 1), endDate: nil
+        )
+        #expect(settings.getDaysForPeriod() == 1)
+    }
+
+    @Test func anOpenBudgetsLengthFollowsItsHorizon() {
+        let settings = BudgetSettings(
+            totalBudget: 5000, period: .open, startDate: day(2026, 10, 1),
+            endDate: day(2026, 10, 10)
+        )
+        #expect(settings.getDaysForPeriod() == 10)
+    }
 }

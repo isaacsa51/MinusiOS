@@ -9,6 +9,16 @@ import Foundation
 
 enum BudgetPeriod: String, CaseIterable {
     case daily, weekly, biweekly, monthly
+    /// A budget with no end date. It takes a total and a start date and keeps
+    /// running: its horizon rolls forward with today, the daily split is always
+    /// `DYNAMIC`, and the history groups by calendar month instead of by
+    /// period.
+    case open
+
+    /// The windows the budget pill can show. `open` is not one of them — it is
+    /// the shape of the budget, not a window, and an open budget shows its
+    /// whole balance rather than letting the user pick.
+    static var pillWindows: [BudgetPeriod] { allCases.filter { $0 != .open } }
 }
 
 /// What happens to money left over when a period *ends*.
@@ -53,7 +63,20 @@ struct BudgetSettings {
     var remainingBudgetStrategy: RemainingBudgetStrategy = .ASK_ALWAYS
     var dailyBudgetMode: DailyBudgetMode = .DYNAMIC
     var creditCardCutOff: Int? = nil
-    
+
+    /// An open budget never splits by a fixed window, so it ignores whatever
+    /// daily mode is stored and always spreads what is left over the days that
+    /// remain.
+    var effectiveDailyBudgetMode: DailyBudgetMode {
+        period == .open ? .DYNAMIC : dailyBudgetMode
+    }
+
+    /// An open budget is complete without an end date; every other kind needs
+    /// one before it can be used.
+    var isConfigured: Bool {
+        period == .open || endDate != nil
+    }
+
     func getDaysForPeriod() -> Int {
         // An explicit end date is the authority: the user picked that window,
         // so it must not be rounded up to the period type's nominal length —
@@ -75,6 +98,9 @@ struct BudgetSettings {
             case .weekly: baseDays = 7
             case .biweekly: baseDays = 14
             case .monthly: baseDays = 30
+            // An open budget that hasn't run a day yet is one day long; the
+            // branch above takes over as soon as its horizon has moved.
+            case .open: baseDays = 1
         }
         
         return Swift.max(baseDays, daysInPeriod)
@@ -95,13 +121,19 @@ struct BudgetSettings {
         }
     }
     
-    func getPeriodEndDate() -> Date {
+    func getPeriodEndDate(today: Date = Date()) -> Date {
+        // An open budget has not ended, so its horizon is today at the
+        // earliest; a stored end date only ever pushes it further out.
+        if period == .open {
+            return Swift.max(endDate ?? today, today)
+        }
+
         if let endDate = endDate {
             return endDate
         }
-        
+
         let daysToAdd = getDaysForPeriod() - 1
-        
+
         return Calendar.current.date(byAdding: .day, value: daysToAdd, to: startDate) ?? startDate
     }
     

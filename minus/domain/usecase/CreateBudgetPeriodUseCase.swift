@@ -54,7 +54,9 @@ class CreateBudgetPeriodUseCase {
         let newPeriod = PeriodKey(
             id: UUID(),
             startDate: settings.startDate,
-            endDate: settings.getPeriodEndDate(),
+            // An open budget stores no end date at all: `getPeriodEndDate`
+            // would hand back today's rolled horizon and freeze it there.
+            endDate: settings.period == .open ? nil : settings.getPeriodEndDate(),
             mappingNode: .activeBucket,
             totalBudget: settings.totalBudget + carryOver,
             currency: settings.currency,

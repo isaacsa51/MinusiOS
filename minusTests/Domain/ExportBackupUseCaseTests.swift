@@ -433,4 +433,37 @@ struct ExportBackupUseCaseTests {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         return formatter.date(from: value)!
     }
+
+
+    // MARK: - Open periods
+
+    @Test func anOpenPeriodWritesNoEndDate() async throws {
+        let periodRepo = InMemoryPeriodRepository()
+        try await periodRepo.save(period: PeriodKey(
+            id: UUID(),
+            startDate: Self.day("2026-10-01"),
+            endDate: nil,
+            mappingNode: .activeBucket, totalBudget: 5000, currency: "EUR",
+            remainingStrategy: .SPLIT_EQUALLY, periodType: .open, daysInPeriod: 1
+        ))
+
+        let csv = try await ExportBackupUseCase(
+            periodRepository: periodRepo,
+            transactionRepository: InMemoryTransactionRepository(),
+            savingsPocketRepository: InMemorySavingsPocketRepository(),
+            recurrentOccurrenceRepository: InMemoryRecurrentOccurrenceRepository()
+        ).execute()
+
+        let lines = csv.components(separatedBy: "\r\n")
+        let header = lines[0].components(separatedBy: ",")
+        let meta = lines.first { $0.hasPrefix("__META__") }!.components(separatedBy: ",")
+        let field: (String) -> String = { meta[header.firstIndex(of: $0)!] }
+
+        #expect(field("budget_period") == "OPEN")
+        // The rolled horizon must not be written: Android would read it back as
+        // a real end date and freeze a budget that is meant to keep running.
+        #expect(field("budget_end_date") == "")
+        #expect(field("budget_start_date") == "2026-10-01")
+    }
+
 }

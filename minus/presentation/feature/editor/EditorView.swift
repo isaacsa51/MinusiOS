@@ -329,7 +329,7 @@ struct EditorView: View {
             }
         }
         .topSheet(isPresented: $isShowingHistorySheet) {
-            HistoryView(activePeriodId: budgetVM?.activePeriod?.id) { tx in
+            HistoryView(activePeriod: budgetVM?.activePeriod) { tx in
                 viewModel?.startEditing(
                     id: tx.id,
                     amount: NSDecimalNumber(decimal: tx.amount).doubleValue,

@@ -8,7 +8,7 @@ import SwiftUI
 struct HistoryScreen: View {
     @Environment(NavigationRouter.self) private var router
     @Environment(\.dependencies) private var dependencies
-    @State private var activePeriodId: UUID?
+    @State private var activePeriod: PeriodKey?
     @State private var isLoading = true
 
     var body: some View {
@@ -17,7 +17,7 @@ struct HistoryScreen: View {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                HistoryView(activePeriodId: activePeriodId) { tx in
+                HistoryView(activePeriod: activePeriod) { tx in
                     router.pendingEditTransaction = PendingEditTransaction(
                         id: tx.id,
                         amount: NSDecimalNumber(decimal: tx.amount).doubleValue,
@@ -34,7 +34,7 @@ struct HistoryScreen: View {
         .navigationTitle("History")
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            activePeriodId = try? await dependencies.periodRepository.getActivePeriod()?.id
+            activePeriod = try? await dependencies.periodRepository.getActivePeriod()
             isLoading = false
         }
     }

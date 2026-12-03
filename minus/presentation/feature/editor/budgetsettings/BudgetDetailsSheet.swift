@@ -29,6 +29,9 @@ struct BudgetDetailsSheet: View {
                         BudgetSummaryCard(period: viewModel.activePeriod)
                     }
 
+                    // An open budget has no window to pick: it shows its whole
+                    // balance, so the picker would be a choice with no effect.
+                    if viewModel.activePeriod?.periodType != .open {
                     VStack(alignment: .leading, spacing: 12) {
                         Text(String(localized: "How do you want to split your budget?"))
                             .font(.subheadline)
@@ -39,7 +42,7 @@ struct BudgetDetailsSheet: View {
                             get: { viewModel.selectedSplitMode },
                             set: { viewModel.updateSplitMode($0) }
                         )) {
-                            ForEach(BudgetPeriod.allCases, id: \.self) { period in
+                            ForEach(BudgetPeriod.pillWindows, id: \.self) { period in
                                 Text(period.displayTitle).tag(period)
                             }
                         }
@@ -51,6 +54,7 @@ struct BudgetDetailsSheet: View {
                             isSelected: true
                         ) {}
                         .allowsHitTesting(false)
+                    }
                     }
 
                     if !viewModel.reservedChargeRows.isEmpty {
@@ -220,6 +224,7 @@ extension BudgetPeriod {
         case .weekly: return String(localized: "Weekly")
         case .biweekly: return String(localized: "Biweekly")
         case .monthly: return String(localized: "Monthly")
+        case .open: return String(localized: "Open")
         }
     }
 }

@@ -8,7 +8,7 @@
 import SwiftUI
 
 struct HistoryView: View {
-    var activePeriodId: UUID?
+    var activePeriod: PeriodKey?
     var onEditTransaction: ((Transaction) -> Void)?
 
     @Environment(\.dependencies) private var dependencies
@@ -18,6 +18,17 @@ struct HistoryView: View {
     @State private var expandedRowId: String?
     @State private var showPastPeriods = false
     @State private var collapsedDates: Set<String> = []
+    @State private var didCollapseMonthDays = false
+
+    private var activePeriodId: UUID? { activePeriod?.id }
+
+    /// An open budget has no period to scope to, so the history shows every
+    /// month instead of "this period" and everything before it.
+    private var isOpenPeriod: Bool { activePeriod?.periodType == .open }
+
+    private var currencySymbol: String {
+        Currency.find(byCode: activePeriod?.currency ?? "")?.symbol ?? "$"
+    }
 
     private var transactions: [Transaction] {
         viewModel?.transactions ?? []
@@ -62,6 +73,48 @@ struct HistoryView: View {
             }
     }
 
+    /// One calendar month of history: what came in, what went out, and the
+    /// days themselves. Months with no movement never appear, because nothing
+    /// groups into them.
+    private struct MonthGroup: Identifiable {
+        var id: Date { month }
+        let month: Date
+        let title: String
+        let income: Decimal
+        let expenses: Decimal
+        let days: [(date: String, transactions: [Transaction], total: Decimal)]
+
+        /// What the month left behind, which is the figure that stands in for
+        /// available money while the budget is open.
+        var net: Decimal { income - expenses }
+    }
+
+    private var monthGroups: [MonthGroup] {
+        let calendar = Calendar.current
+        let grouped = Dictionary(grouping: transactions) { tx in
+            calendar.date(from: calendar.dateComponents([.year, .month], from: tx.createdAt))
+                ?? calendar.startOfDay(for: tx.createdAt)
+        }
+
+        return grouped
+            .sorted { $0.key > $1.key }
+            .map { month, txs in
+                MonthGroup(
+                    month: month,
+                    title: Self.monthFormatter.string(from: month),
+                    income: txs.filter(\.isIncome).reduce(Decimal.zero) { $0 + $1.amount },
+                    expenses: txs.filter { !$0.isIncome }.reduce(Decimal.zero) { $0 + $1.amount },
+                    days: groupTransactions(txs)
+                )
+            }
+    }
+
+    private static let monthFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate("MMMM")
+        return f
+    }()
+
     private static let timeFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "h:mm a"
@@ -84,28 +137,10 @@ struct HistoryView: View {
                     .padding(.top, 40)
             } else {
                 LazyVStack(spacing: 0, pinnedViews: .sectionHeaders) {
-                    if !recurringInPeriod.isEmpty {
-                        RecurringSectionHeader(title: "Recurring payments")
-                        recurringList(for: recurringInPeriod, sectionId: "recurringInPeriod")
-                    }
-
-                    transactionSections(for: groupTransactions(currentPeriodTransactions), sectionId: "current")
-
-                    if !recurringOutsidePeriod.isEmpty {
-                        RecurringSectionHeader(title: "Recurring outside period")
-                        recurringList(for: recurringOutsidePeriod, sectionId: "recurringOutsidePeriod")
-                    }
-
-                    if showPastPeriodExpensesEnabled && !pastPeriodTransactions.isEmpty {
-                        PastPeriodDivider(isExpanded: showPastPeriods) {
-                            withAnimation(.easeInOut(duration: 0.3)) {
-                                showPastPeriods.toggle()
-                            }
-                        }
-
-                        if showPastPeriods {
-                            transactionSections(for: groupTransactions(pastPeriodTransactions), sectionId: "past")
-                        }
+                    if isOpenPeriod {
+                        monthSections
+                    } else {
+                        periodSections
                     }
                 }
             }
@@ -116,6 +151,10 @@ struct HistoryView: View {
             let vm = HistoryViewModel(transactionRepository: dependencies.transactionRepository)
             viewModel = vm
             await vm.load()
+            if isOpenPeriod, !didCollapseMonthDays {
+                didCollapseMonthDays = true
+                collapsedDates = Set(monthGroups.flatMap { $0.days.map(\.date) })
+            }
         }
         .alert("Error", isPresented: Binding(
             get: { viewModel?.errorMessage != nil },
@@ -127,8 +166,111 @@ struct HistoryView: View {
         }
     }
 
+    /// The default layout: this period, then everything before it.
     @ViewBuilder
-    private func transactionSections(for groups: [(date: String, transactions: [Transaction], total: Decimal)], sectionId: String) -> some View {
+    private var periodSections: some View {
+        if !recurringInPeriod.isEmpty {
+            RecurringSectionHeader(title: "Recurring payments")
+            recurringList(for: recurringInPeriod, sectionId: "recurringInPeriod")
+        }
+
+        transactionSections(for: groupTransactions(currentPeriodTransactions), sectionId: "current")
+
+        if !recurringOutsidePeriod.isEmpty {
+            RecurringSectionHeader(title: "Recurring outside period")
+            recurringList(for: recurringOutsidePeriod, sectionId: "recurringOutsidePeriod")
+        }
+
+        if showPastPeriodExpensesEnabled && !pastPeriodTransactions.isEmpty {
+            PastPeriodDivider(isExpanded: showPastPeriods) {
+                withAnimation(.easeInOut(duration: 0.3)) {
+                    showPastPeriods.toggle()
+                }
+            }
+
+            if showPastPeriods {
+                transactionSections(for: groupTransactions(pastPeriodTransactions), sectionId: "past")
+            }
+        }
+    }
+
+    /// The open-budget layout: calendar months, newest first, each with what
+    /// came in, what went out and what it left behind.
+    @ViewBuilder
+    private var monthSections: some View {
+        ForEach(monthGroups) { month in
+            MonthDivider(title: month.title)
+
+            HStack(spacing: 10) {
+                summaryPill(text: incomeText(month.income), color: Color.minus.incomePill)
+                summaryPill(text: expenseText(month.expenses), color: Color.minus.expensePill)
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+
+            summaryPill(text: netText(month.net), color: Color.minus.netPill)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 12)
+
+            transactionSections(
+                for: month.days,
+                sectionId: "month-\(month.id.timeIntervalSince1970)",
+                showsTotalInHeader: true
+            )
+        }
+    }
+
+    private func summaryPill(text: String, color: Color) -> some View {
+        Text(text)
+            .font(.system(size: 26, weight: .heavy, design: .rounded))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+            .background(color)
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    // MARK: - Monthly figures
+
+    private func incomeText(_ value: Decimal) -> String {
+        value > 0 ? "+" + absoluteAmount(value) : absoluteAmount(0)
+    }
+
+    private func expenseText(_ value: Decimal) -> String {
+        value > 0 ? "\u{2212}" + absoluteAmount(value) : absoluteAmount(0)
+    }
+
+    private func netText(_ value: Decimal) -> String {
+        if value > 0 { return "+" + absoluteAmount(value) }
+        if value < 0 { return "\u{2212}" + absoluteAmount(-value) }
+        return absoluteAmount(0)
+    }
+
+    private func absoluteAmount(_ value: Decimal) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.minimumFractionDigits = 0
+        formatter.maximumFractionDigits = 2
+        let magnitude = value < 0 ? -value : value
+        let formatted = formatter.string(from: magnitude as NSDecimalNumber) ?? "0"
+        return "\(currencySymbol)\(formatted)"
+    }
+
+    /// A day's running total is positive when it was spending, so a day that
+    /// ended up ahead is the one that gets a sign.
+    private func dayTotalText(_ total: Decimal) -> String {
+        total < 0 ? "+" + absoluteAmount(-total) : absoluteAmount(total)
+    }
+
+    @ViewBuilder
+    private func transactionSections(
+        for groups: [(date: String, transactions: [Transaction], total: Decimal)],
+        sectionId: String,
+        showsTotalInHeader: Bool = false
+    ) -> some View {
         ForEach(groups, id: \.date) { group in
             let isCollapsed = collapsedDates.contains(group.date)
 
@@ -172,15 +314,19 @@ struct HistoryView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .padding(.horizontal, 16)
 
-                    HStack {
-                        Spacer()
-                        Text("Total: \(formatAmount(group.total))")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(Color.minus.textSecondary)
+                    if !showsTotalInHeader {
+                        HStack {
+                            Spacer()
+                            Text("Total: \(formatAmount(group.total))")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(Color.minus.textSecondary)
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.top, 4)
+                        .padding(.bottom, 12)
+                    } else {
+                        Spacer().frame(height: 12)
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 4)
-                    .padding(.bottom, 12)
                 }
             } header: {
                 Button {
@@ -201,6 +347,12 @@ struct HistoryView: View {
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(Color.minus.textSecondary)
                         Spacer()
+
+                        if showsTotalInHeader {
+                            Text(dayTotalText(group.total))
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(Color.minus.textSecondary)
+                        }
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
@@ -255,12 +407,8 @@ struct HistoryView: View {
     }
 
     private func formatAmount(_ value: Decimal, isIncome: Bool = false) -> String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = 2
-        let formatted = formatter.string(from: value as NSDecimalNumber) ?? "0"
-        return isIncome ? "+$\(formatted)" : "$\(formatted)"
+        let amount = absoluteAmount(value)
+        return isIncome ? "+\(amount)" : amount
     }
 
     private func deleteTransaction(id: UUID) {
@@ -380,6 +528,60 @@ private struct DetailInfoRow: View {
     }
 }
 
+/// The month's name between two hand-drawn rules, which is how an open
+/// budget's history separates one month from the next.
+private struct MonthDivider: View {
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            squiggle
+            Text(title)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Color.minus.textSecondary)
+                .fixedSize()
+            squiggle
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 18)
+        .padding(.bottom, 10)
+        .frame(maxWidth: .infinity)
+        .background(Color.minus.background)
+    }
+
+    private var squiggle: some View {
+        Squiggle()
+            .stroke(
+                Color.minus.textSecondary.opacity(0.45),
+                style: StrokeStyle(lineWidth: 1.5, lineCap: .round)
+            )
+            .frame(height: 8)
+    }
+}
+
+private struct Squiggle: Shape {
+    var wavelength: CGFloat = 16
+    var amplitude: CGFloat = 2.5
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let midY = rect.midY
+        path.move(to: CGPoint(x: rect.minX, y: midY))
+
+        var x = rect.minX
+        while x < rect.maxX {
+            let next = Swift.min(x + wavelength, rect.maxX)
+            path.addCurve(
+                to: CGPoint(x: next, y: midY),
+                control1: CGPoint(x: x + wavelength / 4, y: midY - amplitude),
+                control2: CGPoint(x: x + wavelength * 3 / 4, y: midY + amplitude)
+            )
+            x = next
+        }
+        return path
+    }
+}
+
 private struct RecurringSectionHeader: View {
     let title: String
 
@@ -480,12 +682,36 @@ private class PreviewTransactionRepository: TransactionRepository {
     }
 }
 
-#Preview {
+#Preview("By period") {
     let currentPeriodId = UUID()
     let pastPeriodId = UUID()
 
     return TopSheetContainer(isPresented: .constant(true)) {
-        HistoryView(activePeriodId: currentPeriodId)
+        HistoryView(activePeriod: previewPeriod(id: currentPeriodId, type: .monthly))
     }
     .environment(\.dependencies, .preview(transactionRepository: PreviewTransactionRepository(currentPeriodId: currentPeriodId, pastPeriodId: pastPeriodId)))
+}
+
+#Preview("Open budget") {
+    let currentPeriodId = UUID()
+    let pastPeriodId = UUID()
+
+    return TopSheetContainer(isPresented: .constant(true)) {
+        HistoryView(activePeriod: previewPeriod(id: currentPeriodId, type: .open))
+    }
+    .environment(\.dependencies, .preview(transactionRepository: PreviewTransactionRepository(currentPeriodId: currentPeriodId, pastPeriodId: pastPeriodId)))
+}
+
+private func previewPeriod(id: UUID, type: BudgetPeriod) -> PeriodKey {
+    PeriodKey(
+        id: id,
+        startDate: Calendar.current.date(byAdding: .month, value: -2, to: Date()) ?? Date(),
+        endDate: type == .open ? nil : Date(),
+        mappingNode: .activeBucket,
+        totalBudget: 15000,
+        currency: "EUR",
+        remainingStrategy: .SPLIT_EQUALLY,
+        periodType: type,
+        daysInPeriod: 30
+    )
 }

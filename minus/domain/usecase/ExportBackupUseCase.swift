@@ -129,7 +129,12 @@ class ExportBackupUseCase {
             "budget_total": amountString(period.totalBudget, minimumFractionDigits: 2),
             "budget_period": period.periodType.rawValue.uppercased(),
             "budget_start_date": Self.dateFormatter.string(from: period.startDate),
-            "budget_end_date": Self.dateFormatter.string(from: period.effectiveEndDate),
+            // An open period writes only a real end date, never its rolled
+            // horizon: Android does the same, so that importing one doesn't
+            // freeze a budget that is supposed to keep running.
+            "budget_end_date": period.periodType == .open
+                ? period.endDate.map(Self.dateFormatter.string(from:)) ?? ""
+                : Self.dateFormatter.string(from: period.effectiveEndDate),
             "currency_code": period.currency,
             "days_in_period": String(period.daysInPeriod),
             "rollover_enabled": hasCarryOver,

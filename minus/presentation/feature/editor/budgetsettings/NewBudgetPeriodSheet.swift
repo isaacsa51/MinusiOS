@@ -122,6 +122,10 @@ struct NewBudgetPeriodSheet: View {
                     }
 
                     VStack(spacing: 0) {
+                        openPeriodRow
+
+                        Divider().padding(.leading, 64)
+
                         durationRow
 
                         Divider().padding(.leading, 64)
@@ -150,12 +154,44 @@ struct NewBudgetPeriodSheet: View {
         }
     }
 
+    private var openPeriodRow: some View {
+        HStack(spacing: 14) {
+            rowIcon("infinity")
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(String(localized: "Open budget"))
+                    .font(.system(size: 17))
+                    .foregroundStyle(Color.minus.textPrimary)
+
+                Text(String(localized: "No end date — it keeps running, and the history groups by month."))
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.minus.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 8)
+
+            Toggle("", isOn: Binding(
+                get: { viewModel.formIsOpenPeriod },
+                set: { newValue in
+                    withAnimation(.easeInOut(duration: 0.2)) { viewModel.formIsOpenPeriod = newValue }
+                }
+            ))
+            .labelsHidden()
+            .tint(Color.minus.primaryAction)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+    }
+
     private var durationRow: some View {
         HStack(spacing: 14) {
             rowIcon("calendar")
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(String(localized: "Duration"))
+                Text(viewModel.formIsOpenPeriod
+                     ? String(localized: "Starts")
+                     : String(localized: "Duration"))
                     .font(.system(size: 15))
                     .foregroundStyle(Color.minus.textSecondary)
 
@@ -163,19 +199,20 @@ struct NewBudgetPeriodSheet: View {
                     DatePicker("", selection: $viewModel.formStartDate, displayedComponents: .date)
                         .labelsHidden()
 
-                    Text(verbatim: "—")
-                        .foregroundStyle(Color.minus.textSecondary)
+                    // An open budget has no second date to pick.
+                    if !viewModel.formIsOpenPeriod {
+                        Text(verbatim: "—")
+                            .foregroundStyle(Color.minus.textSecondary)
 
-                    DatePicker("", selection: $viewModel.formEndDate, displayedComponents: .date)
-                        .labelsHidden()
+                        DatePicker("", selection: $viewModel.formEndDate, displayedComponents: .date)
+                            .labelsHidden()
+                    }
                 }
             }
 
             Spacer(minLength: 8)
 
-            Text(viewModel.formDurationDays == 1
-                 ? String(localized: "1 day")
-                 : String(localized: "\(viewModel.formDurationDays) days"))
+            Text(durationChipText)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Color.minus.textPrimary)
                 .padding(.horizontal, 12)
@@ -185,6 +222,13 @@ struct NewBudgetPeriodSheet: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
+    }
+
+    private var durationChipText: String {
+        if viewModel.formIsOpenPeriod { return String(localized: "No end") }
+        return viewModel.formDurationDays == 1
+            ? String(localized: "1 day")
+            : String(localized: "\(viewModel.formDurationDays) days")
     }
 
     private var currencyRow: some View {

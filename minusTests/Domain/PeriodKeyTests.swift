@@ -138,4 +138,49 @@ struct PeriodKeyTests {
         let expected = Calendar.current.date(byAdding: .day, value: 13, to: start)!
         #expect(Calendar.current.isDate(period.effectiveEndDate, inSameDayAs: expected))
     }
+
+    // MARK: - Open periods
+
+    @Test func anOpenPeriodsEffectiveEndRollsWithTheReferenceDate() {
+        let calendar = Calendar.current
+        let start = calendar.date(from: DateComponents(year: 2026, month: 10, day: 1))!
+        let reference = calendar.date(from: DateComponents(year: 2026, month: 12, day: 3))!
+
+        let period = PeriodKey(
+            id: UUID(), startDate: start, endDate: nil, mappingNode: .activeBucket,
+            totalBudget: 5000, currency: "EUR", remainingStrategy: .SPLIT_EQUALLY,
+            periodType: .open, daysInPeriod: 1
+        )
+
+        // Without this, everything scoped to the period — heatmap, analytics
+        // range, the reserve window — would stop at day one.
+        #expect(period.effectiveEndDate(asOf: reference) == reference)
+    }
+
+    @Test func anOpenPeriodsEffectiveEndIgnoresAStaleStoredEnd() {
+        let calendar = Calendar.current
+        let start = calendar.date(from: DateComponents(year: 2026, month: 10, day: 1))!
+        let stale = calendar.date(from: DateComponents(year: 2026, month: 11, day: 1))!
+        let reference = calendar.date(from: DateComponents(year: 2026, month: 12, day: 3))!
+
+        let period = PeriodKey(
+            id: UUID(), startDate: start, endDate: stale, mappingNode: .activeBucket,
+            totalBudget: 5000, currency: "EUR", remainingStrategy: .SPLIT_EQUALLY,
+            periodType: .open, daysInPeriod: 30
+        )
+
+        #expect(period.effectiveEndDate(asOf: reference) == reference)
+    }
+
+    @Test func anOpenPeriodsWindowIsTheWholePeriod() {
+        let period = PeriodKey(
+            id: UUID(), startDate: Date(), endDate: nil, mappingNode: .activeBucket,
+            totalBudget: 5000, currency: "EUR", remainingStrategy: .SPLIT_EQUALLY,
+            periodType: .open, daysInPeriod: 45
+        )
+
+        // An open budget shows its balance, not a slice of it.
+        #expect(period.windowDays(for: .open) == 45)
+        #expect(!BudgetPeriod.pillWindows.contains(.open))
+    }
 }

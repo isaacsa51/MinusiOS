@@ -10,15 +10,14 @@ son del repo de Android; las rutas `minus/…` son de este repo.
 
 ---
 
-## Fase 0 — Cimientos de datos ✅ hecha (0.1–0.5)
+## Fase 0 — Cimientos de datos ✅ hecha
 
 Nada de esto es una pantalla, pero varias pantallas dependen de ello. Si se hace
 después, se rehace trabajo.
 
 **Estado:** 0.1 a 0.5 implementadas y verificadas (148 tests en 18 suites).
-Esquema SwiftData en 1.3.0, aditivo. Queda **0.6** (periodo `OPEN`), con la
-spec ya confirmada más abajo. Decisiones que se tomaron al implementar, por si
-se revisan después:
+Esquema SwiftData en 1.3.0, aditivo. 0.6 incluida (2026-12-03). Decisiones que
+se tomaron al implementar, por si se revisan después:
 
 - `DAILY` **se queda** en el enum de frecuencia pero fuera del picker. Quitarlo
   rompería filas escritas por builds anteriores; dejarlo visible daría de alta
@@ -100,10 +99,11 @@ ocurrencia es `(transactionExternalId, día)` ignorando el status, igual que
 Android, así que el modelo sirvió tal cual; se añadió un `resolve(…)` con
 implementación por defecto, que es la llamada que usarán las fases 1-2.
 
-### 0.6 Periodo `OPEN` — pendiente, spec confirmada
+### 0.6 Periodo `OPEN` ✅
 
-Android tiene un quinto tipo de periodo sin fecha de fin. Un CSV con
-`budget_period=OPEN` hoy no se puede representar en iOS.
+Android tiene un quinto tipo de periodo sin fecha de fin. Implementado el
+2026-12-03: `BudgetPeriod.open`, toggle en el sheet de presupuesto, `__META__`
+sin `budget_end_date`, e historial agrupado por mes.
 
 **Cómo se comporta (confirmado por el usuario, 2026-12-02):**
 
@@ -124,15 +124,28 @@ Android tiene un quinto tipo de periodo sin fecha de fin. Un CSV con
 4. La lista de días del mes, cada uno plegable y con su total a la derecha; un
    día con saldo a favor se muestra con signo (`+€54.5`).
 
-**Reglas que esto implica y que hay que resolver al implementar:**
+**Reglas que se resolvieron al implementar:**
 
-- Los meses sin movimiento no aparecen (en la captura, diciembre arranca en el
-  día 12 y no hay huecos vacíos antes).
-- Los ingresos del mes son los `isIncome`; los gastos, el resto. El neto los
-  combina, así que el resumen mensual **sí** cuenta ajustes — a diferencia del
-  analytics, que los excluye (ver 0.4). Conviene decidirlo explícitamente.
-- `getDaysForPeriod`, `getPeriodEndDate` y `viewPeriod` ya están descritos
-  abajo con la semántica de Android.
+- Los meses sin movimiento no aparecen: nada se agrupa en ellos.
+- Los ingresos del mes son los `isIncome`; los gastos, el resto; el neto es
+  ingresos menos gastos. El resumen mensual **sí** cuenta ajustes, a diferencia
+  del analytics (ver 0.4): ahí se muestra dinero que se movió, no estadística
+  de gasto.
+- Los días arrancan plegados, con su total en la cabecera. Dos meses de días
+  desplegados son un muro de filas.
+- El horizonte rueda en `getPeriodEndDate(today:)` y en
+  `PeriodKey.effectiveEndDate(asOf:)`, así que heatmap, rango de analytics y
+  ventana de cargos reservados siguen cubriendo lo ocurrido. Pero el `endDate`
+  **almacenado** se queda en `nil`: guardarlo congelaría el presupuesto.
+- El selector de ventana de la pastilla desaparece en abierto
+  (`BudgetPeriod.pillWindows` lo excluye) y la pastilla muestra "Balance",
+  equivalente a `resolveViewPeriod` de Android.
+- El historial dejó de escribir `$` a mano: toma el símbolo de la moneda del
+  presupuesto.
+
+**Sin verificar visualmente:** la integración con el simulador no corre en esta
+máquina (`xcode-select` apunta a las Command Line Tools). La lógica está
+cubierta por tests; el layout no se ha visto en pantalla.
 
 **Semántica de Android, para no re-derivarla:**
 
@@ -570,7 +583,7 @@ de normalización de montos no se pierde.
 ## Orden sugerido
 
 ```
-Fase 0.1 → 0.5   cimientos                          ← hecho
+Fase 0           cimientos, 0.6 incluida            ← hecho
 Fase 1 + 2       Subscriptions y marcar pagado      ← siguiente; mayor valor, dato ya existe
 Fase 0.4 + 3     filtrar ajustes y bolsillos        ← van juntas o los números mienten
 Fase 0.3 + 4 + 5 categorías: límites, split, ranking

@@ -558,4 +558,63 @@ struct ImportBackupUseCaseTests {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         return formatter.date(from: value)!
     }
+
+
+    // MARK: - Open periods
+
+    @Test func anOpenPeriodComesBackWithNoEndDate() async throws {
+        let csv = """
+        \(Self.currentAndroidHeader)
+        __META__,,,,,,,,,,,,,9000.00,OPEN,2026-10-01,,EUR,1,0,0,SPLIT_EQUALLY,1785463401095,1785463401095,,DYNAMIC,,
+        2026-11-05 10:00,120,comida,,,,,,open-1,0,0,1785463401095,1762340000000,,,,,,,,,,,,,,0,
+        """
+
+        let periodRepo = InMemoryPeriodRepository()
+        _ = try await ImportBackupUseCase(
+            periodRepository: periodRepo,
+            transactionRepository: InMemoryTransactionRepository(),
+            categoryRepository: InMemoryCategoryRepository(),
+            savingsPocketRepository: InMemorySavingsPocketRepository(),
+            recurrentOccurrenceRepository: InMemoryRecurrentOccurrenceRepository()
+        ).execute(csv: csv)
+
+        let restored = try await periodRepo.getPeriod(byExternalId: "1785463401095")
+        #expect(restored?.periodType == .open)
+        // An empty budget_end_date means the budget is still running.
+        #expect(restored?.endDate == nil)
+        #expect(restored?.totalBudget == 9000)
+        #expect(restored?.currency == "EUR")
+    }
+
+    @Test func anOpenPeriodStaysOpenAcrossARoundTrip() async throws {
+        let source = InMemoryPeriodRepository()
+        try await source.save(period: PeriodKey(
+            id: UUID(),
+            startDate: Self.day("2026-10-01"),
+            endDate: nil,
+            mappingNode: .activeBucket, totalBudget: 9000, currency: "EUR",
+            remainingStrategy: .SPLIT_EQUALLY, periodType: .open, daysInPeriod: 1,
+            externalId: "open-period"
+        ))
+
+        let csv = try await ExportBackupUseCase(
+            periodRepository: source,
+            transactionRepository: InMemoryTransactionRepository(),
+            savingsPocketRepository: InMemorySavingsPocketRepository(),
+            recurrentOccurrenceRepository: InMemoryRecurrentOccurrenceRepository()
+        ).execute()
+
+        let destination = InMemoryPeriodRepository()
+        _ = try await ImportBackupUseCase(
+            periodRepository: destination,
+            transactionRepository: InMemoryTransactionRepository(),
+            categoryRepository: InMemoryCategoryRepository(),
+            savingsPocketRepository: InMemorySavingsPocketRepository(),
+            recurrentOccurrenceRepository: InMemoryRecurrentOccurrenceRepository()
+        ).execute(csv: csv)
+
+        let restored = try await destination.getPeriod(byExternalId: "open-period")
+        #expect(restored?.periodType == .open)
+        #expect(restored?.endDate == nil)
+    }
 }
