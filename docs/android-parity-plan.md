@@ -502,9 +502,23 @@ original. Es decir: "a esta hora y por este monto normalmente gastas en X".
 
 ---
 
-## Fase 6 — Onboarding y tutoriales
+## Fase 6 — Onboarding y tutoriales ✅
 
 `presentation/ui/onboarding/` · `presentation/ui/tutorial/` · `presentation/ui/theme/component/tooltip/HintTip.kt`
+
+Implementada el 2026-12-03.
+
+**La trampa:** el gate por `onboardingCompleted` le muestra la bienvenida a
+*todo el mundo*, no solo a instalaciones nuevas — la bandera arranca en `false`
+también para quien ya tiene datos. `minusApp.init` la siembra en `true` cuando
+encuentra periodos guardados, con `fetchCount` **síncrono** sobre el contexto:
+esperar a un `Task` dejaría decidir al gate antes y se vería un parpadeo de la
+bienvenida. No lo detecta ningún test de dominio y en el simulador solo aparece
+si pruebas sobre datos existentes.
+
+Las pistas (`HintTip`) llevan bandera propia por sitio, con las claves en
+`HintTipKey` para que una clave mal escrita no silencie una pista para siempre
+sin dar error. Una pista descartada no renderiza nada en absoluto.
 
 El onboarding en sí es casi trivial: un flag `onboardingCompleted`, un intent
 (`OnWelcomeDismissed`) que lo escribe y emite un efecto para navegar. La
@@ -653,7 +667,8 @@ Fase 1 + 2       Subscriptions y marcar pagado      ← hecho
 Fase 3           bolsillos de ahorro                ← hecho
 Fase 4           límites por categoría              ← hecho
 Fase 5           split de gasto y ranking           ← hecho
-Fase 6           onboarding y tutoriales           ← siguiente
+Fase 6           onboarding y tutoriales           ← hecho
+Fase 7           pantallas de soporte               ← siguiente
 Fase 6           onboarding y tutoriales
 Fase 7           pantallas de soporte
 Fase 8           búsqueda en historial (alcance recortado)

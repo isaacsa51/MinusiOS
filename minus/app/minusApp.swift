@@ -38,6 +38,17 @@ struct minusApp: App {
             reservedChargesPreferenceRepository: UserDefaultsReservedChargesPreferenceRepository()
         )
 
+        // Someone who already has a budget is not a new install: showing them
+        // the welcome screen after an update would be a regression. This runs
+        // synchronously, before the first frame, so there's no flash of it.
+        if !UserDefaults.standard.bool(forKey: "onboardingCompleted"),
+           let existingPeriods = try? container.mainContext.fetchCount(
+               FetchDescriptor<PeriodEntity>()
+           ),
+           existingPeriods > 0 {
+            UserDefaults.standard.set(true, forKey: "onboardingCompleted")
+        }
+
         UNUserNotificationCenter.current().delegate = NotificationPresenter.shared
         RecurringNotificationService.requestAuthorizationIfNeeded()
 
