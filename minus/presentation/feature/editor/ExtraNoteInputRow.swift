@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// Optional free-text note for the transaction being entered. Sits under the
-/// category row and, like it, collapses to nothing until there's an amount.
+/// Optional free-text note for the transaction being entered. Shown as a pill
+/// beside the category field, so the two read as one row of inputs; the row
+/// itself (and its collapse while there's no amount) belongs to
+/// `CategoryInputRow`.
 struct ExtraNoteInputRow: View {
     let viewModel: EditorViewModel
-    @FocusState private var isInputFocused: Bool
+    @FocusState.Binding var isFocused: Bool
 
     var body: some View {
         HStack(spacing: 6) {
@@ -12,17 +14,21 @@ struct ExtraNoteInputRow: View {
                 .font(.system(size: 14))
                 .foregroundStyle(Color.minus.textSecondary)
 
-            TextField("Add a note", text: Bindable(viewModel).extraNoteText, axis: .vertical)
+            // Single line, hugging its content, exactly like the category
+            // field: inline in the row, a wrapping note would push the numpad
+            // down as you type. The whole note stays readable in the history.
+            TextField("Note", text: Bindable(viewModel).extraNoteText)
                 .font(.system(size: 15))
                 .foregroundStyle(Color.minus.textPrimary)
                 .textInputAutocapitalization(.sentences)
                 .submitLabel(.done)
-                .lineLimit(1...3)
-                .focused($isInputFocused)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .focused($isFocused)
 
-            if isInputFocused {
+            if isFocused {
                 Button {
-                    isInputFocused = false
+                    isFocused = false
                 } label: {
                     Image(systemName: "checkmark")
                         .font(.system(size: 13, weight: .semibold))
@@ -44,13 +50,10 @@ struct ExtraNoteInputRow: View {
         .padding(.vertical, 8)
         .frame(minHeight: CategoryBadgeView.height)
         .background(Color.minus.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .animation(.easeInOut(duration: 0.2), value: isInputFocused)
-        .padding(.horizontal, 16)
-        .padding(.bottom, 8)
-        .frame(height: viewModel.hasValue ? nil : 0, alignment: .top)
-        .clipped()
-        .opacity(viewModel.hasValue ? 1 : 0)
-        .animation(.easeInOut(duration: 0.2), value: viewModel.hasValue)
+        .clipShape(Capsule())
+        // Narrower floor than the category field, which is the one that has to
+        // stay comfortably typeable; focusing the note lets it take the row.
+        .frame(minWidth: 88, maxWidth: isFocused ? .infinity : nil)
+        .layoutPriority(1)
     }
 }

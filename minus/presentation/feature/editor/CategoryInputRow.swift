@@ -2,10 +2,18 @@ import SwiftUI
 
 struct CategoryInputRow: View {
     let viewModel: EditorViewModel
-    @FocusState private var isInputFocused: Bool
+    /// Whether the note pill rides along to the left of the category field.
+    var showsNote: Bool = false
+
+    @FocusState private var isCategoryFocused: Bool
+    @FocusState private var isNoteFocused: Bool
+
+    /// Either field taking focus hands its space to the keyboard's business,
+    /// so the chips step aside for both.
+    private var isEditing: Bool { isCategoryFocused || isNoteFocused }
 
     private var showBadges: Bool {
-        !isInputFocused && !viewModel.savedCategories.isEmpty
+        !isEditing && !viewModel.savedCategories.isEmpty
     }
 
     var body: some View {
@@ -27,6 +35,10 @@ struct CategoryInputRow: View {
                 .transition(.opacity)
             }
 
+            if showsNote {
+                ExtraNoteInputRow(viewModel: viewModel, isFocused: $isNoteFocused)
+            }
+
             HStack(spacing: 6) {
                 Image(systemName: "tag")
                     .font(.system(size: 14))
@@ -41,11 +53,11 @@ struct CategoryInputRow: View {
                     .submitLabel(.done)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
-                    .focused($isInputFocused)
+                    .focused($isCategoryFocused)
 
-                if isInputFocused {
+                if isCategoryFocused {
                     Button {
-                        isInputFocused = false
+                        isCategoryFocused = false
                     } label: {
                         Image(systemName: "checkmark")
                             .font(.system(size: 13, weight: .semibold))
@@ -64,10 +76,11 @@ struct CategoryInputRow: View {
             // — which just shows fewer chips (still reachable by scrolling)
             // as the input claims more of the row instead of either
             // truncating the input or wrapping its text.
-            .frame(minWidth: 140, maxWidth: isInputFocused ? .infinity : nil)
+            .frame(minWidth: 140, maxWidth: isCategoryFocused ? .infinity : nil)
             .layoutPriority(1)
         }
-        .animation(.easeInOut(duration: 0.2), value: isInputFocused)
+        .animation(.easeInOut(duration: 0.2), value: isCategoryFocused)
+        .animation(.easeInOut(duration: 0.2), value: isNoteFocused)
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
         .frame(height: viewModel.hasValue ? nil : 0, alignment: .top)

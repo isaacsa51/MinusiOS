@@ -237,11 +237,7 @@ struct EditorView: View {
 
                     Spacer()
 
-                    CategoryInputRow(viewModel: viewModel)
-
-                    if useTransactionNotes {
-                        ExtraNoteInputRow(viewModel: viewModel)
-                    }
+                    CategoryInputRow(viewModel: viewModel, showsNote: useTransactionNotes)
 
                     if isChoosingSurplus, let budgetVM {
                         SurplusDecisionPad(
