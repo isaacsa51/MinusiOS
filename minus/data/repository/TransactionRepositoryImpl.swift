@@ -34,7 +34,10 @@ class TransactionRepositoryImpl: TransactionRepository {
             recurrentFrequency: transaction.recurrentFrequency?.rawValue,
             recurrentEndDate: transaction.recurrentEndDate,
             subscriptionDay: transaction.subscriptionDay,
-            extraNote: transaction.extraNote
+            extraNote: transaction.extraNote,
+            isAdjustment: transaction.isAdjustment,
+            pocketExternalId: transaction.pocketExternalId,
+            sourceTransactionId: transaction.sourceTransactionId
         )
         
         context.insert(entity)
@@ -149,7 +152,10 @@ class TransactionRepositoryImpl: TransactionRepository {
             isIncome: entity.isIncome,
             isCreditCardCharge: entity.isCreditCardCharge,
             isCreditCardPaid: entity.isCreditCardPaid,
-            extraNote: entity.extraNote
+            extraNote: entity.extraNote,
+            isAdjustment: entity.isAdjustment,
+            pocketExternalId: entity.pocketExternalId,
+            sourceTransactionId: entity.sourceTransactionId
         )
     }
 }

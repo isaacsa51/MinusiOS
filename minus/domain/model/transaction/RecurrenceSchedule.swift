@@ -39,6 +39,10 @@ enum RecurrenceSchedule {
         guard windowStart <= windowEnd, anchorDay <= windowEnd else { return [] }
 
         switch frequency {
+        case .ONCE:
+            // The anchor is the only due date there is, and the guards above
+            // already placed it at or before the window's end.
+            return anchorDay >= windowStart ? [anchorDay] : []
         case .DAILY:
             return stepped(byDays: 1, anchorDay: anchorDay, windowStart: windowStart, windowEnd: windowEnd, calendar: calendar)
         case .WEEKLY:
@@ -64,6 +68,9 @@ enum RecurrenceSchedule {
     ) -> Date? {
         let lookaheadDays: Int
         switch frequency {
+        // There is no cycle to search: the anchor either is the next occurrence
+        // or there isn't one.
+        case .ONCE: lookaheadDays = 0
         case .DAILY: lookaheadDays = 1
         case .WEEKLY: lookaheadDays = 7
         case .BIWEEKLY: lookaheadDays = 14

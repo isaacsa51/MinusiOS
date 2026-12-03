@@ -37,6 +37,9 @@ struct BudgetFormulaBreakdown {
 
     /// The running subtraction that produces the fraction's numerator.
     let poolLines: [BudgetFormulaLine]
+    /// Heading for the division — what it's being divided across depends on the
+    /// period's daily mode.
+    let fractionTitle: String
     let numerator: String
     let denominator: String
     let dailyRate: String

@@ -24,6 +24,7 @@ class EditTransactionUseCase {
         newCategoryName: String? = nil,
         newDate: Date? = nil,
         newIsIncome: Bool? = nil,
+        newIsAdjustment: Bool? = nil,
         newExtraNote: String?? = nil
     ) async throws {
         guard let existingTransaction = try await repository.getTransaction(id: transactionId) else {
@@ -44,7 +45,10 @@ class EditTransactionUseCase {
             isIncome: newIsIncome ?? existingTransaction.isIncome,
             isCreditCardCharge: existingTransaction.isCreditCardCharge,
             isCreditCardPaid: existingTransaction.isCreditCardPaid,
-            extraNote: newExtraNote.map(Self.normalized) ?? existingTransaction.extraNote
+            extraNote: newExtraNote.map(Self.normalized) ?? existingTransaction.extraNote,
+            isAdjustment: newIsAdjustment ?? existingTransaction.isAdjustment,
+            pocketExternalId: existingTransaction.pocketExternalId,
+            sourceTransactionId: existingTransaction.sourceTransactionId
         )
         
         try await repository.save(transaction: updatedTransaction)

@@ -9,6 +9,8 @@ import SwiftUI
 
 struct BudgetPillView: View {
     var title: String = "For today"
+    /// Second line under the title — used for the undecided-surplus prompt.
+    var subtitle: String? = nil
     var amount: String = "1,270.23"
     var pillColor: Color = Color.minus.primaryAction
     var progress: Double = 0.0
@@ -34,11 +36,21 @@ struct BudgetPillView: View {
                         .foregroundStyle(pillColor)
                 } else {
                     HStack {
-                        Text(title)
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(Color.minus.textPrimary.opacity(0.8))
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(title)
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(Color.minus.textPrimary.opacity(0.8))
 
-                        Spacer()
+                            if let subtitle {
+                                Text(subtitle)
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(pillColor)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                            }
+                        }
+
+                        Spacer(minLength: 8)
 
                         Text(amount)
                             .font(.system(size: 14, weight: .bold))
@@ -48,7 +60,7 @@ struct BudgetPillView: View {
                 }
             }
         }
-        .frame(height: 44)
+        .frame(height: subtitle == nil ? 44 : 56)
         .glassEffect(.regular.tint(pillColor.opacity(0.15)).interactive(), in: Capsule())
         .animation(.easeInOut(duration: 0.3), value: progress)
     }

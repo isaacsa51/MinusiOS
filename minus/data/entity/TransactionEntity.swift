@@ -26,6 +26,15 @@ class TransactionEntity {
     var recurrentEndDate: Date?
     var subscriptionDay: Int?
     var extraNote: String?
+    /// Android's `is_adjustment`: the user typed a leading `+` or `-`, so this
+    /// moves the budget rather than recording a purchase.
+    var isAdjustment: Bool = false
+    /// Android's `pocket_id`. iOS has no pockets screen, so this is carried
+    /// only to survive a CSV round trip.
+    var pocketExternalId: String?
+    /// The recurring template this row was materialized from, when it was.
+    /// Never travels in the CSV — see `Transaction.sourceTransactionId`.
+    var sourceTransactionId: UUID?
 
     init(
         id: UUID,
@@ -42,7 +51,10 @@ class TransactionEntity {
         recurrentFrequency: String? = nil,
         recurrentEndDate: Date? = nil,
         subscriptionDay: Int? = nil,
-        extraNote: String? = nil
+        extraNote: String? = nil,
+        isAdjustment: Bool = false,
+        pocketExternalId: String? = nil,
+        sourceTransactionId: UUID? = nil
     ) {
         self.id = id
         self.amount = amount
@@ -59,5 +71,8 @@ class TransactionEntity {
         self.recurrentEndDate = recurrentEndDate
         self.subscriptionDay = subscriptionDay
         self.extraNote = extraNote
+        self.isAdjustment = isAdjustment
+        self.pocketExternalId = pocketExternalId
+        self.sourceTransactionId = sourceTransactionId
     }
 }

@@ -1,0 +1,554 @@
+# Plan de paridad con Android — pantallas y su lógica
+
+Comparación de `~/Documents/XCodeProjects/minus` (iOS) contra
+`~/StudioProjects/minus` (Android), hecha el 2026-12-02. Cada sección lleva la
+lógica real de Android, qué piezas ya existen en iOS y qué falta construir, para
+poder empezar sin volver a leer el código Kotlin.
+
+Referencias de archivos: las rutas `app/src/main/java/com/serranoie/app/minus/…`
+son del repo de Android; las rutas `minus/…` son de este repo.
+
+---
+
+## Fase 0 — Cimientos de datos ✅ hecha (0.1–0.5)
+
+Nada de esto es una pantalla, pero varias pantallas dependen de ello. Si se hace
+después, se rehace trabajo.
+
+**Estado:** 0.1 a 0.5 implementadas y verificadas (148 tests en 18 suites).
+Esquema SwiftData en 1.3.0, aditivo. Queda **0.6** (periodo `OPEN`), que se
+marcó opcional. Decisiones que se tomaron al implementar, por si se revisan
+después:
+
+- `DAILY` **se queda** en el enum de frecuencia pero fuera del picker. Quitarlo
+  rompería filas escritas por builds anteriores; dejarlo visible daría de alta
+  recurrencias que Android descarta al importar.
+- El backfill de categorías **no** repunta el `categoryId` de las transacciones
+  viejas. Esos ids nunca significaron nada (el editor generaba uno al azar por
+  guardado) y nada los lee: analytics, límites y sugerencias casan por *nombre*.
+  Las filas nuevas sí llevan el id real.
+- El import también resuelve categorías, una vez por nombre distinto, igual que
+  `MinusCsvService`. Sin eso, importar un respaldo dejaba el editor sin
+  sugerencias, porque el backfill solo corre con la tabla vacía.
+- `isAdjustment` se filtra en las cifras de *gasto* (analytics y heatmap) pero
+  **no** en el cálculo de carry-over de `CreateBudgetPeriodUseCase`: ahí lo que
+  importa es el dinero disponible, no la estadística de gasto, y un decremento
+  sí reduce lo disponible.
+
+### 0.1 `RecurrentFrequency`: `ONCE` vs `DAILY` ✅
+
+Los dos enums no coinciden:
+
+| | casos |
+|---|---|
+| Android | `WEEKLY, BIWEEKLY, MONTHLY, ONCE` |
+| iOS | `DAILY, WEEKLY, BIWEEKLY, MONTHLY` |
+
+Consecuencia en el CSV: una fila con `frequency=ONCE` falla
+`RecurrentFrequency(rawValue:)` en iOS y la transacción entra **como no
+recurrente**; al revés, `DAILY` es desconocido para Android. Hay que decidir si
+iOS adopta `ONCE` (y qué hace con `DAILY`, que Android no tiene) antes de
+construir Subscriptions, porque `ONCE` cambia el cálculo de fechas de cargo.
+
+- `domain/model/TransactionModel.kt` (enum)
+- iOS: [Transaction.swift](../minus/domain/model/transaction/Transaction.swift)
+
+### 0.2 `sourceTransactionId` en la transacción ✅
+
+Android enlaza una ocurrencia materializada con su plantilla recurrente:
+`realId = transaction.sourceTransactionId ?: transaction.id`. Sin ese enlace no
+se puede marcar una ocurrencia como pagada sin ambigüedad.
+
+En iOS el equivalente natural es guardar el `clientGeneratedId` de la plantilla,
+porque es la identidad que ya viaja en el CSV.
+
+### 0.3 Tabla real de categorías ✅
+
+Hoy iOS **no** persiste categorías: `EditorViewModel.loadSavedCategories()`
+recorre todas las transacciones y reconstruye la lista en memoria, y
+[Category.swift](../minus/domain/model/category/Category.swift) tiene
+`isHidden` y `usageCount` como constantes, no como campos.
+
+Android tiene `CategoryEntity` + `CategoryDao` con `name`, `isHidden`,
+`usageCount`, `lastUsedAt`, `createdAt` y `limit`. Lo necesitan los límites por
+categoría (4), el split de gastos (5) y el ranking de sugerencias (5).
+
+### 0.4 Filtrar ajustes en analytics ✅
+
+`isAdjustment` ya se persiste y viaja en el CSV (hecho con la paridad de CSV),
+pero el analytics de iOS todavía no lo usa. Android lo filtra en todas partes:
+
+```kotlin
+.filter { it.amount > BigDecimal.ZERO && !it.isAdjustment }   // gastos
+.filter { it.amount < BigDecimal.ZERO }                        // ingresos
+.filter { it.amount > BigDecimal.ZERO && it.isAdjustment }     // decrementos
+```
+
+Afecta `MinMaxSpentCard`, el promedio diario, el desglose por categoría y el
+gráfico acumulado. Es un cambio chico con efecto visible en números ya
+mostrados.
+
+### 0.5 Promover el store del sidecar a store real ✅
+
+El `BackupSidecarRepository` existía solo para que el CSV no perdiera bolsillos
+ni ocurrencias. Quedó partido en
+[SavingsPocketRepository](../minus/domain/repository/SavingsPocketRepository.swift)
+y
+[RecurrentOccurrenceRepository](../minus/domain/repository/RecurrentOccurrenceRepository.swift),
+para que Subscriptions no reciba una bolsa revuelta. La identidad de una
+ocurrencia es `(transactionExternalId, día)` ignorando el status, igual que
+Android, así que el modelo sirvió tal cual; se añadió un `resolve(…)` con
+implementación por defecto, que es la llamada que usarán las fases 1-2.
+
+### 0.6 Periodo `OPEN` (opcional, pero toca el CSV) — pendiente
+
+Android tiene un quinto tipo de periodo sin fecha de fin:
+
+```kotlin
+isConfigured          = period == OPEN || endDate != null
+getDaysForPeriod()    = OPEN -> días(start..endDate) + 1, si no 1
+getPeriodEndDate(hoy) = OPEN && !isArchived -> max(endDate ?: hoy, hoy)
+effectiveSplitMode    = OPEN -> DYNAMIC siempre
+viewPeriod(hoy)       = OPEN y horizonte futuro -> DAILY, si no OPEN
+rollOpenHorizon(hoy)  = extiende endDate hasta hoy
+hasEnded(hoy)         = (period != OPEN || isArchived) && hoy > fin
+```
+
+Un CSV con `budget_period=OPEN` hoy no se puede representar en iOS.
+
+---
+
+## Fase 1 — Subscriptions
+
+La pantalla más grande que falta (14 archivos en Android) y la de mejor
+relación valor/esfuerzo: **iOS ya guarda todos los datos que necesita**
+(`recurrentFrequency`, `subscriptionDay`, `recurrentEndDate`, cargos
+reservados), solo no tiene dónde mostrarlos.
+
+`presentation/ui/subscriptions/` · `domain/calculator/RecurringExpenseCalculator.kt`
+
+### Entrada de estado
+
+Combina tres fuentes: transacciones, ocurrencias resueltas y ajustes del
+presupuesto.
+
+```
+activeRecurrent = tx.isRecurrent && !tx.isDeleted &&
+                  (tx.recurrentEndDate == nil || recurrentEndDate >= hoy)
+```
+
+### ¿Vence hoy? (`isRecurringDueToday`)
+
+```
+sin frecuencia              -> false
+endDate != nil && hoy > end -> false
+hoy < fechaInicio           -> false
+ONCE      -> hoy == fechaInicio
+WEEKLY    -> días(inicio..hoy) % 7  == 0
+BIWEEKLY  -> días(inicio..hoy) % 14 == 0
+MONTHLY   -> día(hoy) == min(billingDay, díasDelMes(hoy))
+             billingDay = subscriptionDay ?? día(fechaInicio)
+```
+
+El `min(...)` es lo que hace que un cargo del día 31 caiga el 28/30 en meses
+cortos. No omitir.
+
+### Equivalente mensual
+
+Normaliza ciclos distintos a un total mensual comparable:
+
+| frecuencia | multiplicador |
+|---|---|
+| `WEEKLY` | ×4.33 |
+| `BIWEEKLY` | ×2.17 |
+| `MONTHLY` | ×1 |
+| `ONCE` | ×0 |
+
+Suma con escala 2 y redondeo HALF_UP. Se calcula dos veces: total general y uno
+por frecuencia (para el desglose por frecuencia).
+
+### Fechas de cargo dentro del periodo (`chargeDatesInPeriod`)
+
+Alimenta el calendario. Itera desde `fechaInicio` sumando el paso de la
+frecuencia mientras no pase ni `recurrentEndDate` ni `periodEnd`, y solo agrega
+las fechas `>= periodStart`:
+
+```
+ONCE     -> corta (un solo cargo)
+WEEKLY   -> +1 semana
+BIWEEKLY -> +2 semanas
+MONTHLY  -> +1 mes, luego fijar al billingDay
+```
+
+### Estado de cada cargo
+
+```
+ocurrencia registrada PAID    -> PAID
+ocurrencia registrada SKIPPED -> SKIPPED
+sin registro y fecha < hoy    -> PAID   (implícito: ya pasó)
+sin registro y fecha >= hoy   -> PENDING
+```
+
+### Derivados que muestra la pantalla
+
+- `dueSoon` — vencen hoy + ventana de **7 días**, ordenados por fecha
+- `upcoming` — siguiente cargo fuera de la ventana
+- `daysUntilNextCharge` — días desde hoy al primer cargo pendiente
+- `activeCount`, `monthlyTotal`, `monthlyTotalByFrequency`
+- `periodCommittedTotal` — suma de todos los cargos del periodo
+- `periodBudgetTotal` — total del presupuesto, para el ratio comprometido/total
+- `chargesByDay` — mapa fecha → cargos, para el calendario semanal
+
+### Lo que hay que construir en iOS
+
+- `SubscriptionsViewModel` + ruta nueva en
+  [Destinations.swift](../minus/app/Destinations.swift)
+- Un `RecurringExpenseCalculator` propio (es lógica pura, ideal para tests
+  primero)
+- UI: hero card, calendario semanal, "vence hoy", desglose por frecuencia,
+  gráfico por categoría, toggle de vista, sheet de detalle por día
+
+**Depende de**: 0.1 (`ONCE` cambia el cálculo de fechas), 0.5 (los estados
+PAID/SKIPPED vienen del sidecar).
+
+---
+
+## Fase 2 — Marcar ocurrencia pagada / omitida
+
+No es una pantalla propia: son acciones dentro de Subscriptions y del historial,
+pero tienen lógica que conviene aislar.
+
+`presentation/ui/budget/BudgetTransactionHandler.kt:308`
+
+**Pagar** hace dos cosas, en este orden:
+
+1. Registra la ocurrencia `(realId, fecha, PAID)`
+2. Crea una **transacción real** a partir de la plantilla: mismo monto,
+   misma categoría, fecha `ahora`, periodo activo, hereda `isCredit`
+3. Reprograma la notificación de la recurrente
+
+**Omitir** solo hace el paso 1 con status `SKIPPED` — no crea transacción.
+
+De ahí viene el `sourceTransactionId` de 0.2: la transacción creada apunta a la
+plantilla, y `realId = sourceTransactionId ?? id` evita registrar la ocurrencia
+contra la copia en vez del original.
+
+**Depende de**: 0.2, 0.5.
+
+---
+
+## Fase 3 — Bolsillos de ahorro (savings pockets)
+
+`domain/calculator/SavingsPockets.kt` · `domain/usecase/SyncGoalPocketUseCase.kt` ·
+`presentation/ui/analytics/SavingsPocketsCard.kt` ·
+`presentation/ui/settings/savings/SavingsPreferencesEditor.kt`
+
+iOS ya tiene el modelo y el store (del trabajo de CSV) y ya muestra la
+recomendación 50/30/20 en Analytics. Falta la parte que mueve dinero.
+
+### Saldo de un bolsillo
+
+```
+saldo(bolsillo) = suma de montos de transacciones con pocketId == bolsillo.id
+                  (no borradas, monto con signo)
+```
+
+El signo es la clave: **depósito = monto positivo, retiro = monto negativo**, y
+toda entrada de bolsillo lleva `isAdjustment = true` con `comment` = nombre del
+bolsillo. Por eso un aporte no cuenta como gasto en los analytics (ver 0.4).
+
+### Flujo del periodo
+
+```
+added     = suma de los positivos
+withdrawn = |suma de los negativos|
+```
+
+### Bolsillo de meta (goal pocket)
+
+Es el único bolsillo **sin nombre** (`isGoalPocket = name.isEmpty`) y lo
+sincroniza `goalPocketUpdate` desde las preferencias de ahorro:
+
+```
+target   = savingsGoalAmount si > 0, si no nil
+deadline = hoy + savingsGoalMonths meses (solo si hay target y months > 0)
+```
+
+Al reconciliar uno existente conserva el `targetDate` si el target no cambió y
+los meses tampoco — así no se recalcula la fecha límite por abrir la pantalla.
+
+### Preferencias de ahorro
+
+Presets `needs/wants/savings`: `BALANCED 50/30/20` (default),
+`AGGRESSIVE_SAVER 40/20/40`, `CONSERVATIVE 70/20/10`, `CUSTOM` (sliders).
+`spendingCeilingPct = needs + wants`.
+`projectedPerPeriod = savingsGoalAmount / savingsGoalMonths`, HALF_UP a 2
+decimales, nil si falta cualquiera de los dos.
+
+### Lo que falta en iOS
+
+- Persistir `SavingsPreferences` (hoy la recomendación de Analytics no es
+  configurable)
+- `pocketExternalId` ya está en la transacción; falta la UI para crear entradas
+- Card de bolsillos en Analytics + editor de preferencias en Settings
+- `PocketTag` en el editor
+
+**Depende de**: 0.4 (si no se filtran los ajustes, los aportes se cuentan como
+gasto y los números quedan mal).
+
+---
+
+## Fase 4 — Límites por categoría
+
+`domain/calculator/CategoryLimits.kt` · `presentation/ui/analytics/CategoryLimitsCard.kt` ·
+`presentation/ui/editor/category/CategoryLimitCard.kt`
+
+Un límite es `(amount, unit)` con `unit ∈ {WEEKLY, PERIOD}` colgado de la
+categoría.
+
+### Ventana de medición
+
+```
+WEEKLY -> [previousOrSame(primerDíaDeSemana), +6 días]
+PERIOD -> [periodStart, periodEnd]
+```
+
+### Qué cuenta como gasto del límite
+
+```
+date != nil && !isDeleted && !isAdjustment && !isRecurrent && amount > 0
+&& categoría == nombre && fecha dentro de la ventana
+```
+
+Las recurrentes y los ajustes quedan fuera a propósito: el límite mide gasto
+discrecional.
+
+### Ritmo (`pace`)
+
+```
+spent > limit                          -> OVER
+used = spent/limit, elapsed = díasTranscurridos/díasTotales
+used >= 0.9  ||  used > elapsed + 0.1  -> AHEAD
+si no                                  -> ON_TRACK
+```
+
+`elapsedDays` se acota a `1..totalDays`, así que el primer día no divide por
+cero ni da 0%. `projectedFraction(pending)` suma el monto que se está tecleando
+y lo acota a 0..1 — eso es lo que hace que la barra se mueva mientras escribes.
+
+**Depende de**: 0.3 (el límite vive en la categoría).
+
+---
+
+## Fase 5 — Split de gasto y ranking de categorías
+
+`domain/calculator/SplitExpense.kt` · `domain/calculator/CategorySuggestion.kt` ·
+`presentation/ui/editor/sheets/split/` · `presentation/ui/editor/category/SplitCategoryPills.kt`
+
+### Split
+
+Se dispara cuando el texto de categoría contiene `+`, el nombre completo **no**
+es una categoría existente, y el monto no empieza con `+`/`-`:
+
+```
+categorías = comment.split('+').trim().noVacías     (hace falta >= 2)
+términos   = input.split('+')                        (cada uno se evalúa como expresión)
+```
+
+Resultados posibles:
+
+| caso | resultado |
+|---|---|
+| menos de 2 categorías, o monto con signo | `NotSplit` |
+| `términos.count != categorías.count` | `Mismatch(montos, categorías)` |
+| algún término no evalúa a > 0 | `InvalidAmount` |
+| todo cuadra | `Split` — una transacción por parte (zip) |
+
+No se puede combinar con recurrente (`SplitWithRecurrent` es un error). Hay
+preview en vivo mientras se escribe (`previewSplit`), y helpers para autocompletar
+solo la última categoría después del último `+` (`lastCategoryQuery`,
+`completeLastCategory`, `pickSuggestion`) y para colapsar `++` (`singlePlus`).
+
+iOS ya tiene evaluador de expresiones en el editor, así que la parte aritmética
+está resuelta.
+
+### Ranking de sugerencias de categoría
+
+Ordena las categorías por qué tan probable es la que se está tecleando. Por cada
+transacción del historial (no borrada, no ajuste, no recurrente, categoría
+conocida, monto > 0):
+
+```
+score = scoreHora + scoreMonto
+scoreHora  = 1 si la distancia circular de horas <= 2, si no 0
+scoreMonto = ratio = max(pasado,tecleado)/min(pasado,tecleado)
+             ratio <= 1.2 -> 2
+             ratio <= 1.5 -> 1
+             si no        -> 0
+```
+
+Suma por categoría y ordena descendente; si no hay scores, deja el orden
+original. Es decir: "a esta hora y por este monto normalmente gastas en X".
+
+**Depende de**: 0.3.
+
+---
+
+## Fase 6 — Onboarding y tutoriales
+
+`presentation/ui/onboarding/` · `presentation/ui/tutorial/` · `presentation/ui/theme/component/tooltip/HintTip.kt`
+
+El onboarding en sí es casi trivial: un flag `onboardingCompleted`, un intent
+(`OnWelcomeDismissed`) que lo escribe y emite un efecto para navegar. La
+sustancia está en el `FinishDateSelector`, que configura el primer presupuesto —
+y en iOS eso ya existe como
+[NewBudgetPeriodSheet](../minus/presentation/feature/editor/budgetsettings/NewBudgetPeriodSheet.swift)
++ [BudgetBehaviorStep](../minus/presentation/feature/editor/budgetsettings/BudgetBehaviorStep.swift).
+Es sobre todo pantalla de bienvenida + gate en la raíz.
+
+Los tutoriales son overlays con flags independientes por pantalla:
+`tutorialBoxCompleted`, `firstLaunchTutorialStage`, `analyticsTutorialCompleted`,
+`analyticsSpendsTutorialCompleted`, `historyTutorialCompleted`,
+`receiptScanHintShown`.
+
+---
+
+## Fase 7 — Pantallas de soporte
+
+Poca lógica, valor real. Van juntas porque comparten el patrón "ruta nueva +
+preferencia persistida".
+
+### Changelog (gate + historial)
+
+`domain/usecase/ChangelogTriggerEvaluator.kt`
+
+```
+currentVersionCode <= 0      -> Skip  (defensivo)
+latestRelease == nil         -> Skip
+lastSeen = lastSeenVersionCode ?? 0
+current > lastSeen           -> Show(latest)  y persistir lastSeen
+si no                        -> Skip
+```
+
+El `?? 0` es deliberado: hace que el gate arranque en el primer lanzamiento de
+una build con changelog, incluso si se actualizó desde una versión anterior al
+gate. Sin eso nunca escribe `lastSeen` y se queda callado para siempre. En iOS
+el equivalente de `versionCode` es `CFBundleVersion` como entero.
+
+Incluye además pantalla de historial de versiones y visor de media.
+
+### Appearance
+
+Android tiene pantalla propia con preview en vivo (`MockDisplay`) y mucho más
+que elegir que iOS: 18 esquemas de color, color dinámico, 3 niveles de
+contraste, 4 modos tipográficos, AMOLED, fuente redondeada e idioma in-app.
+iOS tiene una sección con 3 modos. Conviene decidir **cuánto** de eso se quiere
+antes de abrir la pantalla; el subconjunto mínimo razonable es esquema de color
++ AMOLED.
+
+### Feature Lab, Bug Report, CSV Sync Guide, Widget Gallery
+
+- **Feature Lab** — switches de funciones experimentales (`notificationScan`,
+  `categoryGridMode`, `categoryPickerDirectPopup`, `newCategoryTag`,
+  `invertHistoryList`…). En iOS varios de esos flags ni existen todavía.
+- **Bug Report** — pantalla + MVI propios.
+- **CSV Sync Guide** — explica el flujo de CSV. Vale la pena ahora que iOS
+  habla el formato completo de 28 columnas.
+- **Widget Gallery** — sheet que muestra los widgets disponibles. Ojo que
+  `MinusWidgetControl.swift` y `MinusWidgetLiveActivity.swift` siguen siendo las
+  plantillas de Xcode registradas en el bundle: hay que implementarlas o
+  sacarlas antes de presumir una galería.
+- **Preview de import de CSV** (`CsvImportPreviewDialog`) — muestra qué va a
+  entrar antes de confirmar: transacciones del periodo actual, total del
+  presupuesto, moneda, rango, periodos cerrados, recurrentes y filas
+  descartadas; bloquea si va a reemplazar todo y hay descartes. Encaja directo
+  con lo que ya devuelve `ImportBackupResult`.
+
+---
+
+## Fase 8 — Historial: búsqueda y filtros
+
+`presentation/ui/history/HistorySearch.kt` (436 líneas) ·
+`presentation/ui/history/sections/HistoryFilterSheet.kt`
+
+El parser de Android es ambicioso y dependiente de locale: convierte la consulta
+en categorías, frases entre comillas, rangos de fecha (fechas parciales, orden
+numérico de fecha según locale, nombres de mes, comparaciones), filtros de monto
+con operador (`>100`), y tokens libres; luego hace match y resalta coincidencias.
+
+Portarlo completo es desproporcionado. Alcance razonable para un v1 en iOS:
+
+1. Texto libre sobre categoría y nota
+2. Comparación de monto (`>100`, `<50`)
+3. Fechas con `DateFormatter` del locale, sin fechas parciales
+
+Y dejar el resto como seguimiento explícito. Además falta el sheet de filtros y
+la opción de invertir el orden de la lista (`invertHistoryListEnabled`).
+
+---
+
+## Fase 9 — OCR de recibos
+
+`domain/receipt/ReceiptParser.kt` · `presentation/ui/editor/receipt/`
+
+Android usa ML Kit; en iOS el equivalente es **VisionKit**
+(`DataScannerViewController`) o `VNRecognizeTextRequest`. El reconocimiento de
+texto cambia; **el parser es lógica pura y se porta tal cual**, y es la parte
+valiosa.
+
+### Encontrar el total
+
+1. Normaliza a dígitos ASCII y parte en líneas no vacías
+2. Busca líneas "de total" por vocabulario, **excluyendo** subtotal y pago
+3. Toma los montos de esa línea; si no tiene, los de la línea siguiente
+   (siempre que no sea subtotal/pago/impuesto/conteo)
+4. Si no hubo ninguna, cae a todas las líneas elegibles, **prefiriendo las que
+   traen símbolo de moneda**
+5. Del conjunto de candidatos, toma el **máximo positivo**
+
+### Reparación de errores de OCR
+
+Antes de buscar montos:
+
+```
+O, o            -> 0   (junto a un dígito)
+I, l, |         -> 1   (junto a un dígito)
+S               -> 5   (después de un dígito)
+B               -> 8   (después de un dígito)
+"12 . 50"       -> "12.50"  (colapsa decimales espaciados)
+```
+
+### Comercio
+
+Primera de las **6 primeras líneas** que cumpla: peso de letras >= 3, más de la
+mitad de los caracteres son letras, no es ruido conocido, y no contiene montos.
+Se trunca a 40 caracteres.
+
+---
+
+## No portable
+
+**Notification Scan** (`presentation/ui/settings/features/NotificationScanScreen.kt`,
+`domain/notification/ExpenseNotificationParser.kt`) lee las notificaciones de
+apps bancarias para proponer gastos. iOS no expone las notificaciones de otras
+apps a una app de terceros; no hay equivalente. El `ExpenseNotificationParser`
+sí se reusa parcialmente dentro del OCR de recibos (fase 9), así que la lógica
+de normalización de montos no se pierde.
+
+---
+
+## Orden sugerido
+
+```
+Fase 0.1 → 0.5   cimientos                          ← hecho
+Fase 1 + 2       Subscriptions y marcar pagado      ← siguiente; mayor valor, dato ya existe
+Fase 0.4 + 3     filtrar ajustes y bolsillos        ← van juntas o los números mienten
+Fase 0.3 + 4 + 5 categorías: límites, split, ranking
+Fase 6           onboarding y tutoriales
+Fase 7           pantallas de soporte
+Fase 8           búsqueda en historial (alcance recortado)
+Fase 9           OCR de recibos
+```
+
+Las fases 1-2 y 3 no se tocan entre sí salvo por 0.4, y 4-5 solo comparten 0.3,
+así que después de los cimientos se pueden atacar en paralelo.

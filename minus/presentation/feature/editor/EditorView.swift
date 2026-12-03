@@ -15,6 +15,10 @@ struct EditorView: View {
     @State private var budgetVM: BudgetPeriodViewModel?
     @State private var isShowingBudgetDetailsSheet = false
     @State private var isShowingBudgetFormulaSheet = false
+    @State private var isChoosingSurplus = false
+    /// Alternates the pill between its normal state and the unused-budget
+    /// prompt while an ASK_ME day is still undecided.
+    @State private var isFlashingUnusedBudget = false
     @State private var isShowingHistorySheet = false
     @State private var amountDragOffset: CGFloat = 0
     @AppStorage("useCreditCardPayments") private var useCreditCardPayments = false
@@ -22,6 +26,16 @@ struct EditorView: View {
     @AppStorage("useTransactionNotes") private var useTransactionNotes = false
     @State private var showCreditCardCutoffPrompt = false
     @State private var creditCardCutoffDayInput = ""
+
+    private var showUnusedBudgetPrompt: Bool {
+        budgetVM?.hasPendingSurplusDecision == true && isFlashingUnusedBudget && !isChoosingSurplus
+    }
+
+    private func decideSurplus(_ decision: DailySurplusDecision) {
+        withAnimation(.easeInOut(duration: 0.25)) { isChoosingSurplus = false }
+        isFlashingUnusedBudget = false
+        Task { await budgetVM?.decidePendingSurplus(decision) }
+    }
 
     private let openSheetThreshold: CGFloat = 60
     private let dragResistance: CGFloat = 0.4
@@ -82,19 +96,29 @@ struct EditorView: View {
                             .transition(.blurReplace)
                         } else {
                             BudgetPillView(
-                                title: budgetVM?.pillTitle ?? "Loading...",
+                                title: showUnusedBudgetPrompt
+                                    ? String(localized: "Remaining budget")
+                                    : (budgetVM?.pillTitle ?? "Loading..."),
+                                subtitle: showUnusedBudgetPrompt
+                                    ? String(localized: "Unused budget: \(budgetVM?.pendingSurplusAmount ?? "")")
+                                    : nil,
                                 amount: budgetVM?.pillAmount ?? "...",
                                 pillColor: budgetVM?.pillColor ?? Color.minus.textSecondary,
                                 progress: budgetVM?.spendingProgress ?? 0,
-                                isExceeded: budgetVM?.isExceeded ?? false
+                                isExceeded: showUnusedBudgetPrompt ? false : (budgetVM?.isExceeded ?? false)
                             )
+                            .animation(.easeInOut(duration: 0.35), value: showUnusedBudgetPrompt)
                             .contentShape(Capsule())
                             // Peer gestures rather than a Button plus a
                             // simultaneous long press: a Button still fires its
                             // action when the finger lifts after a long hold,
                             // which would open both sheets at once.
                             .onTapGesture {
-                                isShowingBudgetDetailsSheet = true
+                                if budgetVM?.hasPendingSurplusDecision == true {
+                                    withAnimation(.easeInOut(duration: 0.25)) { isChoosingSurplus = true }
+                                } else {
+                                    isShowingBudgetDetailsSheet = true
+                                }
                             }
                             .onLongPressGesture(minimumDuration: 0.45) {
                                 isShowingBudgetFormulaSheet = true
@@ -219,7 +243,18 @@ struct EditorView: View {
                         ExtraNoteInputRow(viewModel: viewModel)
                     }
 
-                    EditorNumpad(viewModel: viewModel)
+                    if isChoosingSurplus, let budgetVM {
+                        SurplusDecisionPad(
+                            amount: budgetVM.pendingSurplusAmount,
+                            onSpread: { decideSurplus(.spreadOverRemaining) },
+                            onCarry: { decideSurplus(.carryToToday) },
+                            onCancel: { withAnimation(.easeInOut(duration: 0.25)) { isChoosingSurplus = false } }
+                        )
+                        .transition(.blurReplace)
+                    } else {
+                        EditorNumpad(viewModel: viewModel)
+                            .transition(.blurReplace)
+                    }
                 }
                 .frame(width: geo.size.width, height: geo.size.height)
             }
@@ -229,7 +264,11 @@ struct EditorView: View {
         .toolbar(.hidden, for: .navigationBar)
         .task {
             if viewModel == nil {
-                viewModel = EditorViewModel(transactionRepo: dependencies.transactionRepository, periodRepo: dependencies.periodRepository)
+                viewModel = EditorViewModel(
+                    transactionRepo: dependencies.transactionRepository,
+                    periodRepo: dependencies.periodRepository,
+                    categoryRepo: dependencies.categoryRepository
+                )
             }
             if budgetVM == nil {
                 budgetVM = BudgetPeriodViewModel(
@@ -259,6 +298,19 @@ struct EditorView: View {
         }
         .sensoryFeedback(trigger: isShowingBudgetFormulaSheet) { _, isPresented in
             isPresented ? .impact(weight: .medium) : nil
+        }
+        .task(id: budgetVM?.hasPendingSurplusDecision) {
+            guard budgetVM?.hasPendingSurplusDecision == true else {
+                isFlashingUnusedBudget = false
+                return
+            }
+            // Cancelled automatically when the pending state clears or the view
+            // goes away, so the alternation stops with it.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(4))
+                guard !Task.isCancelled else { return }
+                isFlashingUnusedBudget.toggle()
+            }
         }
         .sheet(isPresented: Binding(
             get: { budgetVM?.showNewBudgetSheet ?? false },

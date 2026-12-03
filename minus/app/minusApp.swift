@@ -24,9 +24,13 @@ struct minusApp: App {
         container = ModelContainerProvider.makeContainer()
         let periodRepository = PeriodReportRepositoryImpl(context: container.mainContext)
         let transactionRepository = TransactionRepositoryImpl(context: container.mainContext)
+        let categoryRepository = CategoryRepositoryImpl(context: container.mainContext)
         dependencies = AppDependencies(
             transactionRepository: transactionRepository,
             periodRepository: periodRepository,
+            categoryRepository: categoryRepository,
+            savingsPocketRepository: SavingsPocketRepositoryImpl(context: container.mainContext),
+            recurrentOccurrenceRepository: RecurrentOccurrenceRepositoryImpl(context: container.mainContext),
             splitModePreferenceRepository: UserDefaultsSplitModePreferenceRepository(),
             creditCardPreferenceRepository: UserDefaultsCreditCardPreferenceRepository(),
             reservedChargesPreferenceRepository: UserDefaultsReservedChargesPreferenceRepository()
@@ -38,6 +42,13 @@ struct minusApp: App {
         // Self-heals both widget snapshots for state that already existed before
         // this sync existed, or if a reload was ever missed — not just on mutation.
         Task { @MainActor in
+            // No-op once the table has rows, so this only pays off on the
+            // first launch after categories became rows of their own.
+            try? await BackfillCategoriesUseCase(
+                categoryRepository: categoryRepository,
+                transactionRepository: transactionRepository
+            ).execute()
+
             let active = try? await periodRepository.getActivePeriod()
             BudgetOverviewSnapshotWriter.refresh(activePeriod: active)
 

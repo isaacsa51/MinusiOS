@@ -27,7 +27,9 @@ class PeriodReportRepositoryImpl: PeriodRepository {
             periodType: period.periodType.rawValue,
             daysInPeriod: period.daysInPeriod,
             carryOverAmount: NSDecimalNumber(decimal: period.carryOverAmount).doubleValue,
-            externalId: period.externalId
+            externalId: period.externalId,
+            dailyMode: period.dailyMode.rawValue,
+            surplusDecisions: PeriodKey.encodeSurplusDecisions(period.surplusDecisions)
         )
 
         context.insert(entity)
@@ -112,7 +114,10 @@ class PeriodReportRepositoryImpl: PeriodRepository {
             periodType: BudgetPeriod(rawValue: entity.periodType) ?? .monthly,
             daysInPeriod: entity.daysInPeriod,
             carryOverAmount: Decimal(entity.carryOverAmount),
-            externalId: entity.externalId
+            externalId: entity.externalId,
+            // Periods created before daily modes existed behaved as DYNAMIC.
+            dailyMode: entity.dailyMode.flatMap(DailyBudgetMode.init(rawValue:)) ?? .DYNAMIC,
+            surplusDecisions: PeriodKey.decodeSurplusDecisions(entity.surplusDecisions)
         )
     }
 }

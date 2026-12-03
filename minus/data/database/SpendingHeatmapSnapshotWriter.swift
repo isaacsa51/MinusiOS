@@ -41,10 +41,13 @@ enum SpendingHeatmapSnapshotWriter {
             return
         }
 
-        let nonIncome = expenses.filter { !$0.isIncome }
+        // Defensive: the analytics use case already drops these, but the
+        // heatmap must never shade a day because of an income or an adjustment,
+        // whatever list it is handed.
+        let spending = expenses.filter { !$0.isIncome && !$0.isAdjustment }
 
         let calendar = Calendar.current
-        let grouped = Dictionary(grouping: nonIncome) { calendar.startOfDay(for: $0.createdAt) }
+        let grouped = Dictionary(grouping: spending) { calendar.startOfDay(for: $0.createdAt) }
         let dailyTotals = grouped
             .map { date, txs in
                 SpendingHeatmapDaySnapshot(
@@ -55,7 +58,7 @@ enum SpendingHeatmapSnapshotWriter {
             }
             .sorted { $0.date < $1.date }
 
-        let recentExpenses = nonIncome
+        let recentExpenses = spending
             .sorted { $0.createdAt > $1.createdAt }
             .prefix(recentExpenseLimit)
             .map {

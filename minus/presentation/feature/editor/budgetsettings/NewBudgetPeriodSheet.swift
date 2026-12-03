@@ -1,5 +1,6 @@
 import SwiftUI
 
+/// Two steps: the period itself, then how it behaves.
 struct NewBudgetPeriodSheet: View {
     @Environment(\.dismiss) var dismiss
     @Bindable var viewModel: BudgetPeriodViewModel
@@ -11,59 +12,22 @@ struct NewBudgetPeriodSheet: View {
                 .frame(width: 36, height: 5)
                 .padding(.top, 10)
 
-            ScrollView {
-                VStack(spacing: 28) {
-                    Text(String(localized: "New Budget Period"))
-                        .font(.system(size: 22, weight: .bold))
-                        .foregroundStyle(Color.minus.textPrimary)
-                        .padding(.top, 16)
-
-                    if let bannerText = carryOverBannerText {
-                        CarryOverInfoBanner(text: bannerText)
-                    }
-
-                    TextField("0.00", text: $viewModel.formBudgetAmount)
-                        .font(.system(size: 48, weight: .bold, design: .rounded))
-                        .keyboardType(.decimalPad)
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(Color.minus.textPrimary)
-                        .onChange(of: viewModel.formBudgetAmount) { _, newValue in
-                            let raw = CurrencyInputFormatter.stripFormatting(newValue)
-                            let formatted = CurrencyInputFormatter.format(raw)
-                            if formatted != newValue {
-                                viewModel.formBudgetAmount = formatted
-                            }
-                        }
-
-                    VStack(spacing: 0) {
-                        dateRangeRow
-
-                        Divider()
-                            .padding(.leading, 52)
-
-                        strategyRow
-
-                        Divider()
-                            .padding(.leading, 52)
-
-                        currencyRow
-                    }
-                    .background(Color.minus.surface)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-                    Button {
-                        Task { await viewModel.applyNewBudget() }
-                    } label: {
-                        Text(String(localized: "Apply"))
-                            .font(.system(size: 18, weight: .bold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 16)
-                            .background(Color.minus.primaryAction)
-                            .foregroundStyle(.white)
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    }
-                }
-                .padding(20)
+            if viewModel.formStep == 0 {
+                periodStep
+                    .transition(.asymmetric(
+                        insertion: .move(edge: .leading).combined(with: .opacity),
+                        removal: .move(edge: .leading).combined(with: .opacity)
+                    ))
+            } else {
+                BudgetBehaviorStep(
+                    viewModel: viewModel,
+                    onBack: { withAnimation(.easeInOut(duration: 0.25)) { viewModel.formStep = 0 } },
+                    onApply: { Task { await apply() } }
+                )
+                .transition(.asymmetric(
+                    insertion: .move(edge: .trailing).combined(with: .opacity),
+                    removal: .move(edge: .trailing).combined(with: .opacity)
+                ))
             }
         }
         .background(Color.minus.background.ignoresSafeArea())
@@ -86,15 +50,196 @@ struct NewBudgetPeriodSheet: View {
             titleVisibility: .visible
         ) {
             Button(String(localized: "Yes, add \(carryOverAmountText)")) {
-                Task { await viewModel.confirmCarryOver(include: true) }
+                Task { await confirmCarryOver(include: true) }
             }
             Button(String(localized: "No, discard it")) {
-                Task { await viewModel.confirmCarryOver(include: false) }
+                Task { await confirmCarryOver(include: false) }
             }
         } message: {
             Text(String(localized: "You have \(carryOverAmountText) left from your last period."))
         }
     }
+
+    /// Dismisses on its own rather than relying on `showNewBudgetSheet`: this
+    /// sheet is also presented from the details sheet's edit button, which owns
+    /// a different flag and would otherwise stay open after a successful apply.
+    private func apply() async {
+        await viewModel.applyNewBudget()
+        guard viewModel.errorMessage == nil, !viewModel.showCarryOverPrompt else { return }
+        dismiss()
+    }
+
+    private func confirmCarryOver(include: Bool) async {
+        await viewModel.confirmCarryOver(include: include)
+        guard viewModel.errorMessage == nil else { return }
+        dismiss()
+    }
+
+    // MARK: - Step 1: the period
+
+    private var periodStep: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(spacing: 24) {
+                    Text(String(localized: "New Budget Period"))
+                        .font(.system(size: 28, weight: .bold))
+                        .foregroundStyle(Color.minus.textPrimary)
+                        .padding(.top, 16)
+
+                    TextField("0.00", text: $viewModel.formBudgetAmount)
+                        .font(.system(size: 48, weight: .bold, design: .rounded))
+                        .keyboardType(.decimalPad)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(Color.minus.textPrimary)
+                        .onChange(of: viewModel.formBudgetAmount) { _, newValue in
+                            let raw = CurrencyInputFormatter.stripFormatting(newValue)
+                            let formatted = CurrencyInputFormatter.format(raw)
+                            if formatted != newValue {
+                                viewModel.formBudgetAmount = formatted
+                            }
+                        }
+
+                    if viewModel.previousPeriod != nil {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                viewModel.applyPreviousValues()
+                            }
+                        } label: {
+                            Label(String(localized: "Previous values"), systemImage: "arrow.trianglehead.2.clockwise")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(Color.minus.textPrimary)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 10)
+                                .overlay {
+                                    Capsule().stroke(Color.minus.textSecondary.opacity(0.4), lineWidth: 1)
+                                }
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if let bannerText = carryOverBannerText {
+                        CarryOverInfoBanner(text: bannerText)
+                    }
+
+                    VStack(spacing: 0) {
+                        durationRow
+
+                        Divider().padding(.leading, 64)
+
+                        currencyRow
+                    }
+                    .background(Color.minus.surface)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                .padding(20)
+            }
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.25)) { viewModel.formStep = 1 }
+            } label: {
+                Text(String(localized: "Next"))
+                    .font(.system(size: 18, weight: .bold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 18)
+                    .background(Color.minus.primaryAction)
+                    .foregroundStyle(.white)
+                    .clipShape(Capsule())
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 16)
+        }
+    }
+
+    private var durationRow: some View {
+        HStack(spacing: 14) {
+            rowIcon("calendar")
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(String(localized: "Duration"))
+                    .font(.system(size: 15))
+                    .foregroundStyle(Color.minus.textSecondary)
+
+                HStack(spacing: 6) {
+                    DatePicker("", selection: $viewModel.formStartDate, displayedComponents: .date)
+                        .labelsHidden()
+
+                    Text(verbatim: "—")
+                        .foregroundStyle(Color.minus.textSecondary)
+
+                    DatePicker("", selection: $viewModel.formEndDate, displayedComponents: .date)
+                        .labelsHidden()
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            Text(viewModel.formDurationDays == 1
+                 ? String(localized: "1 day")
+                 : String(localized: "\(viewModel.formDurationDays) days"))
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Color.minus.textPrimary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color.minus.primaryAction.opacity(0.25))
+                .clipShape(Capsule())
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+    }
+
+    private var currencyRow: some View {
+        Menu {
+            ForEach(Currency.all) { currency in
+                Button {
+                    viewModel.formCurrency = currency
+                } label: {
+                    HStack {
+                        Text("\(currency.symbol) \(currency.code)")
+                        if viewModel.formCurrency == currency {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 14) {
+                rowIcon("dollarsign.circle")
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(String(localized: "Base currency"))
+                        .font(.system(size: 15))
+                        .foregroundStyle(Color.minus.textSecondary)
+
+                    Text(viewModel.formCurrency.name)
+                        .font(.system(size: 17))
+                        .foregroundStyle(Color.minus.textPrimary)
+                }
+
+                Spacer(minLength: 8)
+
+                Text("\(viewModel.formCurrency.code) (\(viewModel.formCurrency.symbol))")
+                    .font(.system(size: 15))
+                    .foregroundStyle(Color.minus.textSecondary)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.minus.textSecondary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+        }
+    }
+
+    private func rowIcon(_ systemName: String) -> some View {
+        Image(systemName: systemName)
+            .font(.system(size: 18))
+            .foregroundStyle(Color.minus.primaryAction)
+            .frame(width: 40, height: 40)
+            .background(Color.minus.primaryAction.opacity(0.18))
+            .clipShape(Circle())
+    }
+
+    // MARK: -
 
     private var carryOverAmountText: String {
         formattedAmount(viewModel.pendingCarryOverAmount)
@@ -120,100 +265,6 @@ struct NewBudgetPeriodSheet: View {
             return String(localized: "\(amountText) left over from your last period will be added to day one of this one.")
         case .ASK_ALWAYS:
             return String(localized: "You have \(amountText) left over from your last period. You'll be asked whether to add or discard it.")
-        }
-    }
-
-    private var dateRangeRow: some View {
-        HStack(spacing: 14) {
-            Image(systemName: "calendar")
-                .font(.system(size: 18))
-                .foregroundStyle(Color.minus.textSecondary)
-                .frame(width: 24)
-
-            DatePicker("", selection: $viewModel.formStartDate, displayedComponents: .date)
-                .labelsHidden()
-
-            Text("—")
-                .foregroundStyle(Color.minus.textSecondary)
-
-            DatePicker("", selection: $viewModel.formEndDate, displayedComponents: .date)
-                .labelsHidden()
-
-            Spacer()
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-    }
-
-    private var strategyRow: some View {
-        Menu {
-            ForEach(RemainingBudgetStrategy.allCases, id: \.self) { strategy in
-                Button {
-                    viewModel.formRemainingStrategy = strategy
-                } label: {
-                    HStack {
-                        Text(strategy.displayName)
-                        if viewModel.formRemainingStrategy == strategy {
-                            Image(systemName: "checkmark")
-                        }
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing: 14) {
-                Image(systemName: "square.stack.3d.up")
-                    .font(.system(size: 18))
-                    .foregroundStyle(Color.minus.textSecondary)
-                    .frame(width: 24)
-
-                Text(String(localized: "Remaining"))
-                    .font(.body)
-                    .foregroundStyle(Color.minus.textPrimary)
-
-                Spacer()
-
-                Text(viewModel.formRemainingStrategy.displayName)
-                    .font(.subheadline)
-                    .foregroundStyle(Color.minus.textSecondary)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-        }
-    }
-
-    private var currencyRow: some View {
-        Menu {
-            ForEach(Currency.all) { currency in
-                Button {
-                    viewModel.formCurrency = currency
-                } label: {
-                    HStack {
-                        Text("\(currency.symbol) \(currency.code)")
-                        if viewModel.formCurrency == currency {
-                            Image(systemName: "checkmark")
-                        }
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing: 14) {
-                Image(systemName: "circle.fill")
-                    .font(.system(size: 18))
-                    .foregroundStyle(Color.minus.textSecondary)
-                    .frame(width: 24)
-
-                Text(String(localized: "Currency"))
-                    .font(.body)
-                    .foregroundStyle(Color.minus.textPrimary)
-
-                Spacer()
-
-                Text("\(viewModel.formCurrency.symbol) \(viewModel.formCurrency.code)")
-                    .font(.subheadline)
-                    .foregroundStyle(Color.minus.textSecondary)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
         }
     }
 }

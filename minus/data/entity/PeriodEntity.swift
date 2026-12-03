@@ -21,6 +21,9 @@ class PeriodEntity {
     var daysInPeriod: Int
     var carryOverAmount: Double = 0
     var externalId: String?
+    var dailyMode: String?
+    /// JSON map of day ("yyyy-MM-dd") to decision, for `ASK_ME` periods.
+    var surplusDecisions: String?
 
     init(
         id: UUID,
@@ -33,7 +36,9 @@ class PeriodEntity {
         periodType: String = "monthly",
         daysInPeriod: Int = 30,
         carryOverAmount: Double = 0,
-        externalId: String? = nil
+        externalId: String? = nil,
+        dailyMode: String? = nil,
+        surplusDecisions: String? = nil
     ) {
         self.id = id
         self.startDate = startDate
@@ -46,5 +51,7 @@ class PeriodEntity {
         self.daysInPeriod = daysInPeriod
         self.carryOverAmount = carryOverAmount
         self.externalId = externalId
+        self.dailyMode = dailyMode
+        self.surplusDecisions = surplusDecisions
     }
 }

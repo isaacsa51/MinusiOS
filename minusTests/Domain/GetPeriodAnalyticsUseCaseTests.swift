@@ -121,4 +121,35 @@ struct GetPeriodAnalyticsUseCaseTests {
         #expect(analytics.categoryBreakdown.count == 8)
         #expect(analytics.categoryBreakdown.last?.name == "Other")
     }
+
+    @Test func excludesAdjustmentsFromSpendTotals() async throws {
+        let txRepo = InMemoryTransactionRepository()
+        let periodId = UUID()
+        try await txRepo.save(transaction: Transaction(
+            id: UUID(), amount: 100, createdAt: Date(), clientGeneratedId: UUID().uuidString,
+            periodId: periodId, categoryId: UUID(), categoryName: "Groceries"
+        ))
+        // A decrease: positive, but it moves the budget instead of buying
+        // anything, so it is not spending.
+        try await txRepo.save(transaction: Transaction(
+            id: UUID(), amount: 400, createdAt: Date(), clientGeneratedId: UUID().uuidString,
+            periodId: periodId, categoryId: UUID(), categoryName: "Unnamed decrease",
+            isAdjustment: true
+        ))
+        // A contribution to a savings pocket, likewise.
+        try await txRepo.save(transaction: Transaction(
+            id: UUID(), amount: 250, createdAt: Date(), clientGeneratedId: UUID().uuidString,
+            periodId: periodId, categoryId: UUID(), categoryName: "ahorro",
+            isAdjustment: true, pocketExternalId: "7"
+        ))
+
+        let analytics = try await GetPeriodAnalyticsUseCase(transactionRepository: txRepo)
+            .execute(periodId: periodId)
+
+        #expect(analytics.transactionCount == 1)
+        #expect(analytics.totalSpent == 100)
+        // The big adjustment must not become the period's maximum spend.
+        #expect(analytics.maxTransaction?.amount == 100)
+        #expect(analytics.categoryBreakdown.map(\.name) == ["Groceries"])
+    }
 }

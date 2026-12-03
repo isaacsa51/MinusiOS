@@ -83,12 +83,22 @@ class EditorViewModel {
     private let editTransactionUseCase: EditTransactionUseCase
     private let sendDebugNotificationsUseCase = SendDebugNotificationsUseCase()
     private let transactionRepository: TransactionRepository
+    private let categoryRepository: CategoryRepository
 
     private static let operatorSet: Set<Character> = ["+", "-", "*", "/"]
 
-    init(transactionRepo: TransactionRepository, periodRepo: PeriodRepository) {
+    init(
+        transactionRepo: TransactionRepository,
+        periodRepo: PeriodRepository,
+        categoryRepo: CategoryRepository
+    ) {
         self.transactionRepository = transactionRepo
-        self.addExpenseUseCase = AddNewExpenseUseCase(repository: transactionRepo, periodRepo: periodRepo)
+        self.categoryRepository = categoryRepo
+        self.addExpenseUseCase = AddNewExpenseUseCase(
+            repository: transactionRepo,
+            periodRepo: periodRepo,
+            categoryRepo: categoryRepo
+        )
         self.editTransactionUseCase = EditTransactionUseCase(repository: transactionRepo)
     }
     
@@ -311,20 +321,16 @@ class EditorViewModel {
             categoryName = trimmed
         }
         let isIncome = transactionMode == .income
-        let categoryId = UUID()
+        // Both income and decreases are adjustments, matching how Android marks
+        // a leading `+` or `-` on the numpad. The CSV carries it, and Android
+        // keeps adjustments out of its spending analytics.
+        let isAdjustment = isIncomeOrDecreaseMode
         let trimmedNote = extraNoteText.trimmingCharacters(in: .whitespacesAndNewlines)
         let note: String? = trimmedNote.isEmpty ? nil : trimmedNote
-        
-        if let name = categoryName,
-           !savedCategories.contains(where: { $0.name == name }) {
-            savedCategories.append(Category(
-                id: categoryId,
-                name: name,
-                lastUsedAt: Date(),
-                createdAt: Date()
-            ))
-        }
-        
+        // The category row is created and its usage recorded inside
+        // `AddNewExpenseUseCase`; the list on screen is reloaded from the store
+        // once the save lands, rather than guessed at here.
+
         if let editId = editingTransactionId {
             Task {
                 do {
@@ -334,6 +340,10 @@ class EditorViewModel {
                         newCategoryName: categoryName,
                         newDate: editingDate,
                         newIsIncome: isIncome,
+                        // Only ever promotes: `startEditing` shows a decrease as
+                        // a plain expense, so leaving the mode alone must not
+                        // quietly strip the flag off an imported adjustment.
+                        newIsAdjustment: isAdjustment ? true : nil,
                         // Always .some: the editor shows the whole note, so an
                         // emptied field means the user cleared it on purpose.
                         newExtraNote: .some(note)
@@ -353,9 +363,9 @@ class EditorViewModel {
                 do {
                     try await addExpenseUseCase.execute(
                         amount: amountValue,
-                        categoryId: categoryId,
                         categoryName: categoryName,
                         isIncome: isIncome,
+                        isAdjustment: isAdjustment,
                         isCreditCardCharge: isCreditCardCharge,
                         recurrentFrequency: frequency,
                         recurrentEndDate: endDate,
@@ -380,22 +390,12 @@ class EditorViewModel {
         resetRecurrence()
     }
 
+    /// The suggestion list comes straight from the category table, already
+    /// ordered most-used first. It used to be rebuilt from every transaction on
+    /// each call, which could not carry a usage count or a hidden flag.
     func loadSavedCategories() async {
         do {
-            let fetched = try await transactionRepository.getAllTransactions()
-            var seen = Set<String>()
-            for tx in fetched {
-                if let name = tx.categoryName, !name.isEmpty, seen.insert(name).inserted {
-                    if !savedCategories.contains(where: { $0.name == name }) {
-                        savedCategories.append(Category(
-                            id: tx.categoryId,
-                            name: name,
-                            lastUsedAt: tx.createdAt,
-                            createdAt: tx.createdAt
-                        ))
-                    }
-                }
-            }
+            savedCategories = try await categoryRepository.getActiveCategories()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -421,6 +421,6 @@ class EditorViewModel {
     }
     
     func selectCategory(_ category: Category) {
-        categoryText = category.name ?? ""
+        categoryText = category.name
     }
 }

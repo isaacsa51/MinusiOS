@@ -23,11 +23,25 @@ class SettingsViewModel {
     init(
         periodRepo: PeriodRepository,
         transactionRepo: TransactionRepository,
+        categoryRepo: CategoryRepository,
+        savingsPocketRepo: SavingsPocketRepository,
+        recurrentOccurrenceRepo: RecurrentOccurrenceRepository,
         splitModePreferenceRepo: SplitModePreferenceRepository,
         creditCardPreferenceRepo: CreditCardPreferenceRepository
     ) {
-        self.exportBackupUseCase = ExportBackupUseCase(periodRepository: periodRepo, transactionRepository: transactionRepo)
-        self.importBackupUseCase = ImportBackupUseCase(periodRepository: periodRepo, transactionRepository: transactionRepo)
+        self.exportBackupUseCase = ExportBackupUseCase(
+            periodRepository: periodRepo,
+            transactionRepository: transactionRepo,
+            savingsPocketRepository: savingsPocketRepo,
+            recurrentOccurrenceRepository: recurrentOccurrenceRepo
+        )
+        self.importBackupUseCase = ImportBackupUseCase(
+            periodRepository: periodRepo,
+            transactionRepository: transactionRepo,
+            categoryRepository: categoryRepo,
+            savingsPocketRepository: savingsPocketRepo,
+            recurrentOccurrenceRepository: recurrentOccurrenceRepo
+        )
         self.splitModePreferenceRepository = splitModePreferenceRepo
         self.creditCardPreferenceRepository = creditCardPreferenceRepo
     }
@@ -61,9 +75,6 @@ class SettingsViewModel {
             if let cutoffDay = result.creditCardCutoffDay {
                 creditCardPreferenceRepository.setCutoffDay(cutoffDay)
                 creditCardPreferenceRepository.setCreditCardPaymentsEnabled(true)
-            }
-            if let splitMode = result.splitMode {
-                splitModePreferenceRepository.setSelectedSplitMode(splitMode)
             }
 
             importResultMessage = String(

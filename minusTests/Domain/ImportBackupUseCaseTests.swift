@@ -11,14 +11,14 @@ struct ImportBackupUseCaseTests {
     private static let header = "date,amount,comment,is_recurrent,frequency,end_date,sub_day,id,is_credit,is_credit_paid,period_id,created_at,budget_total,budget_period,budget_start_date,budget_end_date,currency_code,days_in_period,rollover_enabled,rollover_carry_forward,remaining_budget_strategy,current_period_started_at_millis,current_period_id,credit_card_cutoff_day,split_mode"
 
     @Test func throwsOnEmptyFile() async throws {
-        let useCase = ImportBackupUseCase(periodRepository: InMemoryPeriodRepository(), transactionRepository: InMemoryTransactionRepository())
+        let useCase = ImportBackupUseCase(periodRepository: InMemoryPeriodRepository(), transactionRepository: InMemoryTransactionRepository(), categoryRepository: InMemoryCategoryRepository(), savingsPocketRepository: InMemorySavingsPocketRepository(), recurrentOccurrenceRepository: InMemoryRecurrentOccurrenceRepository())
         await #expect(throws: ImportBackupError.emptyFile) {
             try await useCase.execute(csv: "")
         }
     }
 
     @Test func throwsOnUnrecognizedHeader() async throws {
-        let useCase = ImportBackupUseCase(periodRepository: InMemoryPeriodRepository(), transactionRepository: InMemoryTransactionRepository())
+        let useCase = ImportBackupUseCase(periodRepository: InMemoryPeriodRepository(), transactionRepository: InMemoryTransactionRepository(), categoryRepository: InMemoryCategoryRepository(), savingsPocketRepository: InMemorySavingsPocketRepository(), recurrentOccurrenceRepository: InMemoryRecurrentOccurrenceRepository())
         await #expect(throws: ImportBackupError.missingHeader) {
             try await useCase.execute(csv: "not,a,minus,backup\n1,2,3,4")
         }
@@ -39,7 +39,7 @@ struct ImportBackupUseCaseTests {
 
         let periodRepo = InMemoryPeriodRepository()
         let txRepo = InMemoryTransactionRepository()
-        let useCase = ImportBackupUseCase(periodRepository: periodRepo, transactionRepository: txRepo)
+        let useCase = ImportBackupUseCase(periodRepository: periodRepo, transactionRepository: txRepo, categoryRepository: InMemoryCategoryRepository(), savingsPocketRepository: InMemorySavingsPocketRepository(), recurrentOccurrenceRepository: InMemoryRecurrentOccurrenceRepository())
 
         let result = try await useCase.execute(csv: csv)
 
@@ -47,7 +47,7 @@ struct ImportBackupUseCaseTests {
         #expect(result.updatedTransactions == 0)
         #expect(result.createdPeriods == 2) // the active biweekly period + the "0" legacy bucket
         #expect(result.creditCardCutoffDay == 3)
-        #expect(result.splitMode == nil) // "DYNAMIC" has no iOS equivalent — left unset, not guessed
+        #expect(result.dailyBudgetMode == .DYNAMIC) // split_mode carries the daily mode
 
         let allPeriods = try await periodRepo.getAllPeriods()
         #expect(allPeriods.count == 2)
@@ -80,7 +80,7 @@ struct ImportBackupUseCaseTests {
         """
         let periodRepo = InMemoryPeriodRepository()
         let txRepo = InMemoryTransactionRepository()
-        let useCase = ImportBackupUseCase(periodRepository: periodRepo, transactionRepository: txRepo)
+        let useCase = ImportBackupUseCase(periodRepository: periodRepo, transactionRepository: txRepo, categoryRepository: InMemoryCategoryRepository(), savingsPocketRepository: InMemorySavingsPocketRepository(), recurrentOccurrenceRepository: InMemoryRecurrentOccurrenceRepository())
 
         let first = try await useCase.execute(csv: csv)
         #expect(first.importedTransactions == 1)
@@ -97,7 +97,7 @@ struct ImportBackupUseCaseTests {
     @Test func reimportingWithAChangedAmountUpdatesTheExistingTransaction() async throws {
         let periodRepo = InMemoryPeriodRepository()
         let txRepo = InMemoryTransactionRepository()
-        let useCase = ImportBackupUseCase(periodRepository: periodRepo, transactionRepository: txRepo)
+        let useCase = ImportBackupUseCase(periodRepository: periodRepo, transactionRepository: txRepo, categoryRepository: InMemoryCategoryRepository(), savingsPocketRepository: InMemorySavingsPocketRepository(), recurrentOccurrenceRepository: InMemoryRecurrentOccurrenceRepository())
 
         let original = """
         \(Self.header)
@@ -124,7 +124,7 @@ struct ImportBackupUseCaseTests {
         """
         let periodRepo = InMemoryPeriodRepository()
         let txRepo = InMemoryTransactionRepository()
-        let useCase = ImportBackupUseCase(periodRepository: periodRepo, transactionRepository: txRepo)
+        let useCase = ImportBackupUseCase(periodRepository: periodRepo, transactionRepository: txRepo, categoryRepository: InMemoryCategoryRepository(), savingsPocketRepository: InMemorySavingsPocketRepository(), recurrentOccurrenceRepository: InMemoryRecurrentOccurrenceRepository())
 
         let result = try await useCase.execute(csv: csv)
         #expect(result.importedTransactions == 1)
@@ -141,7 +141,7 @@ struct ImportBackupUseCaseTests {
         """
         let periodRepo = InMemoryPeriodRepository()
         let txRepo = InMemoryTransactionRepository()
-        let useCase = ImportBackupUseCase(periodRepository: periodRepo, transactionRepository: txRepo)
+        let useCase = ImportBackupUseCase(periodRepository: periodRepo, transactionRepository: txRepo, categoryRepository: InMemoryCategoryRepository(), savingsPocketRepository: InMemorySavingsPocketRepository(), recurrentOccurrenceRepository: InMemoryRecurrentOccurrenceRepository())
 
         _ = try await useCase.execute(csv: csv)
         let imported = try await txRepo.getTransaction(byClientGeneratedId: "219")
@@ -155,7 +155,7 @@ struct ImportBackupUseCaseTests {
         """
         let periodRepo = InMemoryPeriodRepository()
         let txRepo = InMemoryTransactionRepository()
-        let useCase = ImportBackupUseCase(periodRepository: periodRepo, transactionRepository: txRepo)
+        let useCase = ImportBackupUseCase(periodRepository: periodRepo, transactionRepository: txRepo, categoryRepository: InMemoryCategoryRepository(), savingsPocketRepository: InMemorySavingsPocketRepository(), recurrentOccurrenceRepository: InMemoryRecurrentOccurrenceRepository())
 
         _ = try await useCase.execute(csv: csv)
         let imported = try await txRepo.getTransaction(byClientGeneratedId: "313")
@@ -183,7 +183,7 @@ struct ImportBackupUseCaseTests {
     @Test func readsCategoryAndExtraNoteFromTheAndroidFormat() async throws {
         let periodRepo = InMemoryPeriodRepository()
         let txRepo = InMemoryTransactionRepository()
-        let useCase = ImportBackupUseCase(periodRepository: periodRepo, transactionRepository: txRepo)
+        let useCase = ImportBackupUseCase(periodRepository: periodRepo, transactionRepository: txRepo, categoryRepository: InMemoryCategoryRepository(), savingsPocketRepository: InMemorySavingsPocketRepository(), recurrentOccurrenceRepository: InMemoryRecurrentOccurrenceRepository())
 
         _ = try await useCase.execute(csv: Self.androidBackup)
 
@@ -200,7 +200,7 @@ struct ImportBackupUseCaseTests {
     @Test func archivedRowsBecomeRealPastPeriods() async throws {
         let periodRepo = InMemoryPeriodRepository()
         let txRepo = InMemoryTransactionRepository()
-        let useCase = ImportBackupUseCase(periodRepository: periodRepo, transactionRepository: txRepo)
+        let useCase = ImportBackupUseCase(periodRepository: periodRepo, transactionRepository: txRepo, categoryRepository: InMemoryCategoryRepository(), savingsPocketRepository: InMemorySavingsPocketRepository(), recurrentOccurrenceRepository: InMemoryRecurrentOccurrenceRepository())
 
         let result = try await useCase.execute(csv: Self.androidBackup)
 
@@ -229,7 +229,7 @@ struct ImportBackupUseCaseTests {
     @Test func periodsWithoutAnArchivedRowStillGetABucket() async throws {
         let periodRepo = InMemoryPeriodRepository()
         let txRepo = InMemoryTransactionRepository()
-        let useCase = ImportBackupUseCase(periodRepository: periodRepo, transactionRepository: txRepo)
+        let useCase = ImportBackupUseCase(periodRepository: periodRepo, transactionRepository: txRepo, categoryRepository: InMemoryCategoryRepository(), savingsPocketRepository: InMemorySavingsPocketRepository(), recurrentOccurrenceRepository: InMemoryRecurrentOccurrenceRepository())
 
         _ = try await useCase.execute(csv: Self.androidBackup)
 
@@ -244,18 +244,54 @@ struct ImportBackupUseCaseTests {
         #expect(gym?.subscriptionDay == 11)
     }
 
-    @Test func androidSplitModeValueIsIgnoredRatherThanMisread() async throws {
+    @Test func androidSplitModeBecomesTheDailyBudgetMode() async throws {
+        let periodRepo = InMemoryPeriodRepository()
         let useCase = ImportBackupUseCase(
-            periodRepository: InMemoryPeriodRepository(),
-            transactionRepository: InMemoryTransactionRepository()
+            periodRepository: periodRepo,
+            transactionRepository: InMemoryTransactionRepository(),
+            categoryRepository: InMemoryCategoryRepository(), savingsPocketRepository: InMemorySavingsPocketRepository(), recurrentOccurrenceRepository: InMemoryRecurrentOccurrenceRepository()
         )
 
         let result = try await useCase.execute(csv: Self.androidBackup)
 
-        // Android writes its daily-budget strategy here ("CARRY_OVER"), which is
-        // not one of the iOS pill windows. Better unset than wrong.
-        #expect(result.splitMode == nil)
+        // split_mode is Android's daily-budget mode, not an iOS pill window.
+        #expect(result.dailyBudgetMode == .CARRY_OVER)
         #expect(result.creditCardCutoffDay == 1)
+
+        let active = try await periodRepo.getPeriod(byExternalId: "1790841769120")
+        #expect(active?.dailyMode == .CARRY_OVER)
+
+        // Archived rows carry no split_mode, so closed periods stay on DYNAMIC.
+        let september = try await periodRepo.getPeriod(byExternalId: "1789492997582")
+        #expect(september?.dailyMode == .DYNAMIC)
+    }
+
+    @Test func theDailyModeSurvivesAnExportImportRoundTrip() async throws {
+        let periods = InMemoryPeriodRepository()
+        let active = PeriodKey(
+            id: UUID(), startDate: Date(),
+            endDate: Calendar.current.date(byAdding: .day, value: 10, to: Date())!,
+            mappingNode: .activeBucket, totalBudget: 8027, currency: "MXN",
+            remainingStrategy: .ADD_TO_FIRST_DAY, periodType: .biweekly, daysInPeriod: 15,
+            externalId: "active-mode", dailyMode: .ASK_ME
+        )
+        try await periods.save(period: active)
+
+        let csv = try await ExportBackupUseCase(
+            periodRepository: periods, transactionRepository: InMemoryTransactionRepository(),
+            savingsPocketRepository: InMemorySavingsPocketRepository(), recurrentOccurrenceRepository: InMemoryRecurrentOccurrenceRepository()
+        ).execute()
+
+        let destination = InMemoryPeriodRepository()
+        let result = try await ImportBackupUseCase(
+            periodRepository: destination, transactionRepository: InMemoryTransactionRepository(),
+            categoryRepository: InMemoryCategoryRepository(), savingsPocketRepository: InMemorySavingsPocketRepository(), recurrentOccurrenceRepository: InMemoryRecurrentOccurrenceRepository()
+        ).execute(csv: csv)
+
+        #expect(result.dailyBudgetMode == .ASK_ME)
+        let restored = try await destination.getPeriod(byExternalId: "active-mode")
+        #expect(restored?.dailyMode == .ASK_ME)
+        #expect(restored?.remainingStrategy == .ADD_TO_FIRST_DAY)
     }
 
     @Test func exportedFileCanBeReadBackIn() async throws {
@@ -285,13 +321,15 @@ struct ImportBackupUseCaseTests {
         ))
 
         let csv = try await ExportBackupUseCase(
-            periodRepository: sourcePeriods, transactionRepository: sourceTx
+            periodRepository: sourcePeriods, transactionRepository: sourceTx,
+            savingsPocketRepository: InMemorySavingsPocketRepository(), recurrentOccurrenceRepository: InMemoryRecurrentOccurrenceRepository()
         ).execute(creditCardCutoffDay: 1)
 
         let destPeriods = InMemoryPeriodRepository()
         let destTx = InMemoryTransactionRepository()
         let result = try await ImportBackupUseCase(
-            periodRepository: destPeriods, transactionRepository: destTx
+            periodRepository: destPeriods, transactionRepository: destTx,
+            categoryRepository: InMemoryCategoryRepository(), savingsPocketRepository: InMemorySavingsPocketRepository(), recurrentOccurrenceRepository: InMemoryRecurrentOccurrenceRepository()
         ).execute(csv: csv)
 
         #expect(result.importedTransactions == 1)
@@ -306,5 +344,218 @@ struct ImportBackupUseCaseTests {
         #expect(restoredPast?.totalBudget == 11250)
         #expect(restoredPast?.currency == "MXN")
         #expect(restoredPast?.periodType == .biweekly)
+    }
+
+    // MARK: - The 28-column format
+
+    /// The current Android header, with `is_adjustment` and `pocket_id`.
+    private static let currentAndroidHeader = "date,amount,category,extra_note,is_recurrent,frequency,end_date,sub_day,id,is_credit,is_credit_paid,period_id,created_at,budget_total,budget_period,budget_start_date,budget_end_date,currency_code,days_in_period,rollover_enabled,rollover_carry_forward,remaining_budget_strategy,current_period_started_at_millis,current_period_id,credit_card_cutoff_day,split_mode,is_adjustment,pocket_id"
+
+    /// One of each row type the Android app writes: metadata, a named pocket,
+    /// the nameless goal pocket, a resolved occurrence, an income, a pocket
+    /// contribution with no amount of its own, and a plain expense.
+    private static let currentAndroidBackup = """
+    \(Self.currentAndroidHeader)
+    __META__,,,,,,,,,,,,,11200.00,BIWEEKLY,2026-11-01,2026-11-15,MXN,15,0,0,SPLIT_EQUALLY,1785463401095,1785463401095,3,CARRY_OVER,,
+    __POCKET__,20000,viaje,,,,2027-03-01,,7,,,,1700000000000,,,,,,,,,,,,,,,
+    __POCKET__,,,,,,,,1,,,,1700000000001,,,,,,,,,,,,,,,
+    __PAID_OCCURRENCE__,,,,,,,,287,,,,,,SKIPPED,2026-11-22,,,,,,,,,,,,
+    2026-11-05 10:00,-500,sueldo,,,,,,inc-9,0,0,1785463401095,1762340000000,,,,,,,,,,,,,,1,
+    2026-11-06 10:00,0,ahorro,,,,,,pk-9,0,0,1785463401095,1762350000000,,,,,,,,,,,,,,1,7
+    2026-11-07 10:00,120,comida,,,,,,exp-9,0,0,1785463401095,1762360000000,,,,,,,,,,,,,,0,
+    """
+
+    @Test func negativeAmountsComeBackAsIncome() async throws {
+        let txRepo = InMemoryTransactionRepository()
+        let useCase = ImportBackupUseCase(
+            periodRepository: InMemoryPeriodRepository(),
+            transactionRepository: txRepo,
+            categoryRepository: InMemoryCategoryRepository(), savingsPocketRepository: InMemorySavingsPocketRepository(), recurrentOccurrenceRepository: InMemoryRecurrentOccurrenceRepository()
+        )
+
+        _ = try await useCase.execute(csv: Self.currentAndroidBackup)
+
+        // Android writes income as a negative amount; this app stores the
+        // magnitude plus a flag. Before this, the whole row was discarded.
+        let income = try await txRepo.getTransaction(byClientGeneratedId: "inc-9")
+        #expect(income?.amount == 500)
+        #expect(income?.isIncome == true)
+        #expect(income?.isAdjustment == true)
+
+        let expense = try await txRepo.getTransaction(byClientGeneratedId: "exp-9")
+        #expect(expense?.isIncome == false)
+        #expect(expense?.isAdjustment == false)
+    }
+
+    @Test func pocketContributionsSurviveWithoutAnAmountOfTheirOwn() async throws {
+        let txRepo = InMemoryTransactionRepository()
+        let useCase = ImportBackupUseCase(
+            periodRepository: InMemoryPeriodRepository(),
+            transactionRepository: txRepo,
+            categoryRepository: InMemoryCategoryRepository(), savingsPocketRepository: InMemorySavingsPocketRepository(), recurrentOccurrenceRepository: InMemoryRecurrentOccurrenceRepository()
+        )
+
+        _ = try await useCase.execute(csv: Self.currentAndroidBackup)
+
+        // A zero amount is normally a discard, but Android keeps the row when
+        // it belongs to a pocket.
+        let contribution = try await txRepo.getTransaction(byClientGeneratedId: "pk-9")
+        #expect(contribution?.pocketExternalId == "7")
+        #expect(contribution?.isAdjustment == true)
+    }
+
+    @Test func pocketRowsArePreserved() async throws {
+        let pocketRepo = InMemorySavingsPocketRepository()
+        let occurrenceRepo = InMemoryRecurrentOccurrenceRepository()
+        let useCase = ImportBackupUseCase(
+            periodRepository: InMemoryPeriodRepository(),
+            transactionRepository: InMemoryTransactionRepository(),
+            categoryRepository: InMemoryCategoryRepository(), savingsPocketRepository: pocketRepo,
+            recurrentOccurrenceRepository: occurrenceRepo
+        )
+
+        let result = try await useCase.execute(csv: Self.currentAndroidBackup)
+
+        #expect(result.importedSavingsPockets == 2)
+
+        let pockets = try await pocketRepo.getSavingsPockets()
+        #expect(pockets.map(\.id) == ["7", "1"])
+
+        let trip = pockets.first { $0.id == "7" }
+        #expect(trip?.name == "viaje")
+        #expect(trip?.target == 20000)
+        #expect(trip?.createdAt == Date(timeIntervalSince1970: 1_700_000_000))
+
+        // The nameless pocket is Android's goal pocket, not a bad row.
+        #expect(pockets.first { $0.id == "1" }?.isGoalPocket == true)
+    }
+
+    @Test func paidOccurrenceRowsArePreserved() async throws {
+        let pocketRepo = InMemorySavingsPocketRepository()
+        let occurrenceRepo = InMemoryRecurrentOccurrenceRepository()
+        let useCase = ImportBackupUseCase(
+            periodRepository: InMemoryPeriodRepository(),
+            transactionRepository: InMemoryTransactionRepository(),
+            categoryRepository: InMemoryCategoryRepository(), savingsPocketRepository: pocketRepo,
+            recurrentOccurrenceRepository: occurrenceRepo
+        )
+
+        let result = try await useCase.execute(csv: Self.currentAndroidBackup)
+
+        #expect(result.importedRecurrentOccurrences == 1)
+
+        let occurrences = try await occurrenceRepo.getRecurrentOccurrences()
+        #expect(occurrences.count == 1)
+        #expect(occurrences.first?.transactionExternalId == "287")
+        #expect(occurrences.first?.status == .SKIPPED)
+    }
+
+    @Test func reimportingAnOccurrenceUpdatesItInPlace() async throws {
+        let pocketRepo = InMemorySavingsPocketRepository()
+        let occurrenceRepo = InMemoryRecurrentOccurrenceRepository()
+        try await occurrenceRepo.save(recurrentOccurrences: [
+            RecurrentOccurrence(
+                transactionExternalId: "287",
+                occurrenceDate: Self.day("2026-11-22"),
+                status: .PAID
+            )
+        ])
+
+        let useCase = ImportBackupUseCase(
+            periodRepository: InMemoryPeriodRepository(),
+            transactionRepository: InMemoryTransactionRepository(),
+            categoryRepository: InMemoryCategoryRepository(), savingsPocketRepository: pocketRepo,
+            recurrentOccurrenceRepository: occurrenceRepo
+        )
+        _ = try await useCase.execute(csv: Self.currentAndroidBackup)
+
+        // Identity is the transaction plus the day, so PAID flips to SKIPPED
+        // instead of leaving two rows behind.
+        let occurrences = try await occurrenceRepo.getRecurrentOccurrences()
+        #expect(occurrences.count == 1)
+        #expect(occurrences.first?.status == .SKIPPED)
+    }
+
+    @Test func pocketsOccurrencesAndAdjustmentsSurviveARoundTrip() async throws {
+        let periods = InMemoryPeriodRepository()
+        let transactions = InMemoryTransactionRepository()
+        let pocketRepo = InMemorySavingsPocketRepository()
+        let occurrenceRepo = InMemoryRecurrentOccurrenceRepository()
+
+        let active = PeriodKey(
+            id: UUID(), startDate: Date(),
+            endDate: Calendar.current.date(byAdding: .day, value: 10, to: Date())!,
+            mappingNode: .activeBucket, totalBudget: 8027, currency: "MXN",
+            remainingStrategy: .SPLIT_EQUALLY, periodType: .biweekly, daysInPeriod: 15,
+            externalId: "rt-active"
+        )
+        try await periods.save(period: active)
+        try await transactions.save(transaction: Transaction(
+            id: UUID(), amount: 500, createdAt: Date(), clientGeneratedId: "rt-income",
+            periodId: active.id, categoryId: UUID(), categoryName: "sueldo",
+            isIncome: true, isAdjustment: true
+        ))
+        try await transactions.save(transaction: Transaction(
+            id: UUID(), amount: 300, createdAt: Date(), clientGeneratedId: "rt-pocket",
+            periodId: active.id, categoryId: UUID(), categoryName: "ahorro",
+            isAdjustment: true, pocketExternalId: "7"
+        ))
+        try await pocketRepo.save(savingsPockets: [
+            SavingsPocket(
+                id: "7", name: "viaje", target: 20000,
+                targetDate: Self.day("2027-03-01"),
+                createdAt: Date(timeIntervalSince1970: 1_700_000_000)
+            )
+        ])
+        try await occurrenceRepo.save(recurrentOccurrences: [
+            RecurrentOccurrence(
+                transactionExternalId: "287",
+                occurrenceDate: Self.day("2026-11-22"),
+                status: .SKIPPED
+            )
+        ])
+
+        let csv = try await ExportBackupUseCase(
+            periodRepository: periods,
+            transactionRepository: transactions,
+            savingsPocketRepository: pocketRepo,
+            recurrentOccurrenceRepository: occurrenceRepo
+        ).execute()
+
+        let destinationTx = InMemoryTransactionRepository()
+        let destinationPocketRepo = InMemorySavingsPocketRepository()
+        let destinationOccurrenceRepo = InMemoryRecurrentOccurrenceRepository()
+        _ = try await ImportBackupUseCase(
+            periodRepository: InMemoryPeriodRepository(),
+            transactionRepository: destinationTx,
+            categoryRepository: InMemoryCategoryRepository(), savingsPocketRepository: destinationPocketRepo,
+            recurrentOccurrenceRepository: destinationOccurrenceRepo
+        ).execute(csv: csv)
+
+        let income = try await destinationTx.getTransaction(byClientGeneratedId: "rt-income")
+        #expect(income?.amount == 500)
+        #expect(income?.isIncome == true)
+        #expect(income?.isAdjustment == true)
+
+        let contribution = try await destinationTx.getTransaction(byClientGeneratedId: "rt-pocket")
+        #expect(contribution?.pocketExternalId == "7")
+
+        let pockets = try await destinationPocketRepo.getSavingsPockets()
+        #expect(pockets.count == 1)
+        #expect(pockets.first?.name == "viaje")
+        #expect(pockets.first?.target == 20000)
+        #expect(pockets.first?.targetDate == Self.day("2027-03-01"))
+
+        let occurrences = try await destinationOccurrenceRepo.getRecurrentOccurrences()
+        #expect(occurrences.count == 1)
+        #expect(occurrences.first?.transactionExternalId == "287")
+        #expect(occurrences.first?.status == .SKIPPED)
+    }
+
+    private static func day(_ value: String) -> Date {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        return formatter.date(from: value)!
     }
 }

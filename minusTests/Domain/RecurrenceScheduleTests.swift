@@ -141,4 +141,52 @@ struct RecurrenceScheduleTests {
         )
         #expect(next == nil)
     }
+
+    // MARK: - Once
+
+    @Test func onceYieldsOnlyTheAnchor() {
+        let occurrences = RecurrenceSchedule.occurrences(
+            frequency: .ONCE,
+            anchor: date(2026, 1, 10),
+            from: date(2026, 1, 1),
+            through: date(2026, 1, 31)
+        )
+        #expect(occurrences == [date(2026, 1, 10)])
+    }
+
+    @Test func onceIsEmptyWhenTheAnchorIsBehindTheWindow() {
+        let occurrences = RecurrenceSchedule.occurrences(
+            frequency: .ONCE,
+            anchor: date(2025, 12, 20),
+            from: date(2026, 1, 1),
+            through: date(2026, 1, 31)
+        )
+        #expect(occurrences.isEmpty)
+    }
+
+    @Test func onceStillRespectsAnEndDateBeforeItsAnchor() {
+        let occurrences = RecurrenceSchedule.occurrences(
+            frequency: .ONCE,
+            anchor: date(2026, 1, 20),
+            recurrentEndDate: date(2026, 1, 10),
+            from: date(2026, 1, 1),
+            through: date(2026, 1, 31)
+        )
+        #expect(occurrences.isEmpty)
+    }
+
+    @Test func nextOccurrenceOfOnceIsTheAnchorAndThenNothing() {
+        let anchor = date(2026, 3, 5)
+
+        #expect(RecurrenceSchedule.nextOccurrence(
+            frequency: .ONCE, anchor: anchor, onOrAfter: date(2026, 3, 1)
+        ) == anchor)
+        #expect(RecurrenceSchedule.nextOccurrence(
+            frequency: .ONCE, anchor: anchor, onOrAfter: anchor
+        ) == anchor)
+        // Once it has passed there is no cycle to roll onto.
+        #expect(RecurrenceSchedule.nextOccurrence(
+            frequency: .ONCE, anchor: anchor, onOrAfter: date(2026, 3, 6)
+        ) == nil)
+    }
 }

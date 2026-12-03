@@ -15,9 +15,13 @@ class GetPeriodAnalyticsUseCase {
     }
 
     func execute(periodId: UUID) async throws -> PeriodAnalytics {
+        // Adjustments move the budget rather than buying anything — a decrease,
+        // or a contribution to a savings pocket — so they are not spending and
+        // would otherwise skew the totals, the daily averages and the min/max.
+        // Android excludes them from every spending figure the same way.
         let expenses = try await transactionRepository
             .getTransactions(forPeriod: periodId)
-            .filter { !$0.isIncome }
+            .filter { !$0.isIncome && !$0.isAdjustment }
             .sorted { $0.createdAt < $1.createdAt }
 
         guard !expenses.isEmpty else { return .empty }

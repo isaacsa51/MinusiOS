@@ -77,7 +77,7 @@ struct BudgetFormulaSheet: View {
                 }
             }
 
-            section(String(localized: "Spread across the days left")) {
+            section(breakdown.fractionTitle) {
                 fraction(for: breakdown)
             }
 

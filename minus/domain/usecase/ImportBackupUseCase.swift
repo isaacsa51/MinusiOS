@@ -10,7 +10,14 @@ struct ImportBackupResult {
     let updatedTransactions: Int
     let createdPeriods: Int
     let creditCardCutoffDay: Int?
-    let splitMode: BudgetPeriod?
+    /// From the `split_mode` column. Despite the name this is the daily budget
+    /// mode, not the pill window — the pill window is a local preference that
+    /// never travels in the backup.
+    let dailyBudgetMode: DailyBudgetMode?
+    /// Android-only records this app stores but doesn't read yet, kept so a
+    /// later export doesn't drop them.
+    let importedSavingsPockets: Int
+    let importedRecurrentOccurrences: Int
 }
 
 enum ImportBackupError: LocalizedError, Equatable {
@@ -30,10 +37,22 @@ enum ImportBackupError: LocalizedError, Equatable {
 class ImportBackupUseCase {
     private let periodRepository: PeriodRepository
     private let transactionRepository: TransactionRepository
+    private let categoryRepository: CategoryRepository
+    private let savingsPocketRepository: SavingsPocketRepository
+    private let recurrentOccurrenceRepository: RecurrentOccurrenceRepository
 
-    init(periodRepository: PeriodRepository, transactionRepository: TransactionRepository) {
+    init(
+        periodRepository: PeriodRepository,
+        transactionRepository: TransactionRepository,
+        categoryRepository: CategoryRepository,
+        savingsPocketRepository: SavingsPocketRepository,
+        recurrentOccurrenceRepository: RecurrentOccurrenceRepository
+    ) {
         self.periodRepository = periodRepository
         self.transactionRepository = transactionRepository
+        self.categoryRepository = categoryRepository
+        self.savingsPocketRepository = savingsPocketRepository
+        self.recurrentOccurrenceRepository = recurrentOccurrenceRepository
     }
 
     func execute(csv: String) async throws -> ImportBackupResult {
@@ -55,6 +74,8 @@ class ImportBackupUseCase {
         // budget total and date range that nothing else in the file records.
         var archivedRows: [String: [String: String]] = [:]
         var transactionRows: [[String: String]] = []
+        var pockets: [SavingsPocket] = []
+        var occurrences: [RecurrentOccurrence] = []
 
         for line in lines {
             let fields = parseCSVLine(line)
@@ -69,13 +90,22 @@ class ImportBackupUseCase {
                 if let externalId = Self.nonEmpty(row["period_id"]) {
                     archivedRows[externalId] = row
                 }
+            case "__POCKET__":
+                if let pocket = Self.pocket(from: row) {
+                    pockets.append(pocket)
+                }
+            case "__PAID_OCCURRENCE__":
+                if let occurrence = Self.recurrentOccurrence(from: row) {
+                    occurrences.append(occurrence)
+                }
             default:
                 transactionRows.append(row)
             }
         }
 
         let creditCardCutoffDay = metaFields?["credit_card_cutoff_day"].flatMap { Int($0) }
-        let splitMode = metaFields?["split_mode"].flatMap { BudgetPeriod(rawValue: $0.lowercased()) }
+        let dailyBudgetMode = Self.nonEmpty(metaFields?["split_mode"])
+            .flatMap { DailyBudgetMode(rawValue: $0.uppercased()) }
 
         var periodIdCache: [String: UUID] = [:]
         var createdPeriods = 0
@@ -97,13 +127,38 @@ class ImportBackupUseCase {
             )
         }
 
+        try await savingsPocketRepository.save(savingsPockets: pockets)
+        try await recurrentOccurrenceRepository.save(recurrentOccurrences: occurrences)
+
+        // One row per distinct name, the way Android's importer does it, so a
+        // category's usage count reflects how many categories came in rather
+        // than how many transactions mentioned them. Without this an imported
+        // backup would leave the editor with no suggestions at all.
+        var categoryIdsByName: [String: UUID] = [:]
+        for name in Set(transactionRows.compactMap { Self.nonEmpty($0["category"]) ?? Self.nonEmpty($0["comment"]) }) {
+            if let category = try await categoryRepository.findOrCreate(name: name) {
+                categoryIdsByName[name] = category.id
+            }
+        }
+
         var importedCount = 0
         var updatedCount = 0
 
         for row in transactionRows {
             guard let dateString = row["date"], let createdAt = Self.dateTimeFormatter.date(from: dateString),
-                  let amountString = row["amount"], let amount = Decimal(string: amountString), amount > 0
+                  let amountString = row["amount"], let signedAmount = Decimal(string: amountString)
             else { continue }
+
+            // Android writes income as a negative amount; this app stores a
+            // magnitude plus `isIncome`.
+            let isIncome = signedAmount < 0
+            let amount = abs(signedAmount)
+            let isAdjustment = row["is_adjustment"] == "1"
+            let pocketExternalId = Self.nonEmpty(row["pocket_id"])
+            // Android keeps a non-positive row only when it is an adjustment or
+            // a pocket contribution. A signed amount always counts, so nothing
+            // with money attached can be dropped here.
+            guard amount > 0 || isAdjustment || pocketExternalId != nil else { continue }
 
             let externalPeriodId = (row["period_id"]?.isEmpty == false) ? row["period_id"]! : "0"
             let localPeriodId: UUID
@@ -153,12 +208,16 @@ class ImportBackupUseCase {
                     recurrentFrequency: frequency,
                     recurrentEndDate: recurrentEndDate,
                     subscriptionDay: subscriptionDay,
-                    categoryId: existing.categoryId,
+                    categoryId: categoryName.flatMap { categoryIdsByName[$0] } ?? existing.categoryId,
                     categoryName: categoryName,
-                    isIncome: existing.isIncome,
+                    // The file now carries the sign, so it is the authority on
+                    // whether this was income — not whatever is stored locally.
+                    isIncome: isIncome,
                     isCreditCardCharge: isCreditCardCharge,
                     isCreditCardPaid: isCreditCardPaid,
-                    extraNote: extraNote
+                    extraNote: extraNote,
+                    isAdjustment: isAdjustment,
+                    pocketExternalId: pocketExternalId
                 )
                 try await transactionRepository.save(transaction: updated)
                 updatedCount += 1
@@ -172,12 +231,16 @@ class ImportBackupUseCase {
                     recurrentFrequency: frequency,
                     recurrentEndDate: recurrentEndDate,
                     subscriptionDay: subscriptionDay,
-                    categoryId: UUID(),
+                    // No category row means an uncategorized row, which has no
+                    // category to point at — the id is then just a placeholder.
+                    categoryId: categoryName.flatMap { categoryIdsByName[$0] } ?? UUID(),
                     categoryName: categoryName,
-                    isIncome: false,
+                    isIncome: isIncome,
                     isCreditCardCharge: isCreditCardCharge,
                     isCreditCardPaid: isCreditCardPaid,
-                    extraNote: extraNote
+                    extraNote: extraNote,
+                    isAdjustment: isAdjustment,
+                    pocketExternalId: pocketExternalId
                 )
                 try await transactionRepository.save(transaction: created)
                 importedCount += 1
@@ -189,7 +252,9 @@ class ImportBackupUseCase {
             updatedTransactions: updatedCount,
             createdPeriods: createdPeriods,
             creditCardCutoffDay: creditCardCutoffDay,
-            splitMode: splitMode
+            dailyBudgetMode: dailyBudgetMode,
+            importedSavingsPockets: pockets.count,
+            importedRecurrentOccurrences: occurrences.count
         )
     }
 
@@ -221,6 +286,9 @@ class ImportBackupUseCase {
         let currency = Self.nonEmpty(fields["currency_code"]) ?? "USD"
         let strategy = Self.nonEmpty(fields["remaining_budget_strategy"])
             .flatMap { RemainingBudgetStrategy(rawValue: $0) } ?? .SPLIT_EQUALLY
+        // Archived rows carry no split_mode, so closed periods land on DYNAMIC.
+        let dailyMode = Self.nonEmpty(fields["split_mode"])
+            .flatMap { DailyBudgetMode(rawValue: $0.uppercased()) } ?? .DYNAMIC
         let daysInPeriod = Self.nonEmpty(fields["days_in_period"]).flatMap { Int($0) }
             ?? endDate.map { Self.inclusiveDayCount(from: startDate, to: $0) }
             ?? 30
@@ -235,7 +303,42 @@ class ImportBackupUseCase {
             remainingStrategy: strategy,
             periodType: periodType,
             daysInPeriod: daysInPeriod,
-            externalId: externalId
+            externalId: externalId,
+            dailyMode: dailyMode
+        )
+    }
+
+    /// A `__POCKET__` row. Nothing in this app reads pockets; they are parsed
+    /// so that a later export can write them back unchanged.
+    private static func pocket(from fields: [String: String]) -> SavingsPocket? {
+        guard let id = nonEmpty(fields["id"]) else { return nil }
+
+        return SavingsPocket(
+            id: id,
+            // Android's goal pocket has no name, so a blank one is meaningful.
+            name: fields["category"] ?? "",
+            target: nonEmpty(fields["amount"]).flatMap { Decimal(string: $0) },
+            targetDate: nonEmpty(fields["end_date"]).flatMap { dateFormatter.date(from: $0) },
+            createdAt: nonEmpty(fields["created_at"])
+                .flatMap { Int64($0) }
+                .map { Date(timeIntervalSince1970: Double($0) / 1000) } ?? Date()
+        )
+    }
+
+    /// A `__PAID_OCCURRENCE__` row: one occurrence of a recurring charge the
+    /// user already paid or skipped. `id` is the recurring transaction's id and
+    /// `budget_period` doubles as the status column.
+    private static func recurrentOccurrence(from fields: [String: String]) -> RecurrentOccurrence? {
+        guard let transactionId = nonEmpty(fields["id"]),
+              let occurrenceDate = nonEmpty(fields["budget_start_date"])
+                  .flatMap({ dateFormatter.date(from: $0) })
+        else { return nil }
+
+        return RecurrentOccurrence(
+            transactionExternalId: transactionId,
+            occurrenceDate: occurrenceDate,
+            status: nonEmpty(fields["budget_period"])
+                .flatMap { RecurrentOccurrenceStatus(rawValue: $0.uppercased()) } ?? .PAID
         )
     }
 

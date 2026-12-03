@@ -17,12 +17,18 @@ class BudgetPeriodViewModel {
     var formEndDate = Calendar.current.date(byAdding: .month, value: 1, to: Date()) ?? Date()
     var formCurrency: Currency = Currency.all.first { $0.code == "MXN" } ?? Currency.all[0]
     var formRemainingStrategy: RemainingBudgetStrategy = .SPLIT_EQUALLY
+    var formDailyBudgetMode: DailyBudgetMode = .DYNAMIC
+    /// 0 = amount, dates and currency. 1 = budget behaviour.
+    var formStep: Int = 0
 
     var showCarryOverPrompt = false
     private(set) var pendingCarryOverAmount: Decimal = 0
     private var pendingSettings: BudgetSettings?
 
     private(set) var carryOverPreview: PendingCarryOver?
+    /// The most recent period, whatever its state — the source for the
+    /// "Previous values" shortcut on step one.
+    private(set) var previousPeriod: PeriodKey?
 
     var selectedSplitMode: BudgetPeriod = .daily
     private(set) var spentInSplit: Decimal = 0
@@ -33,10 +39,15 @@ class BudgetPeriodViewModel {
     /// pool. Always `.empty` while the preference is off.
     private(set) var reservedCharges: ReservedChargesBreakdown = .empty
 
+    /// Today's allowance, resolved through the period's `DailyBudgetMode`.
+    private(set) var dailyBreakdown: DailyBudgetBreakdown = .zero
+    private var spentByDay: [Date: Decimal] = [:]
+
     private let getCurrentPeriodUseCase: GetCurrentPeriodIdIUseCase
     private let createBudgetPeriodUseCase: CreateBudgetPeriodUseCase
     private let finishPeriodEarlyUseCase: FinishPeriodEarlyUseCase
     private let calculateReservedChargesUseCase: CalculateReservedChargesUseCase
+    private let periodRepository: PeriodRepository
     private let transactionRepository: TransactionRepository
     private let splitModePreferenceRepository: SplitModePreferenceRepository
     private let reservedChargesPreferenceRepository: ReservedChargesPreferenceRepository
@@ -57,6 +68,7 @@ class BudgetPeriodViewModel {
         self.createBudgetPeriodUseCase = CreateBudgetPeriodUseCase(repository: periodRepo, transactionRepository: transactionRepo)
         self.finishPeriodEarlyUseCase = FinishPeriodEarlyUseCase(repository: periodRepo)
         self.calculateReservedChargesUseCase = CalculateReservedChargesUseCase(transactionRepository: transactionRepo)
+        self.periodRepository = periodRepo
         self.transactionRepository = transactionRepo
         self.splitModePreferenceRepository = splitModePreferenceRepo
         self.reservedChargesPreferenceRepository = reservedChargesPreferenceRepo
@@ -127,9 +139,68 @@ class BudgetPeriodViewModel {
     func splitAmount(for mode: BudgetPeriod) -> Decimal {
         guard let period = activePeriod else { return 0 }
         var rounded = Decimal()
-        var mutable = period.splitAmount(for: mode, dailyRate: dynamicDailyRate)
+        var mutable = period.splitAmount(
+            for: mode,
+            dailyRate: dailyBreakdown.baseDaily,
+            carriedIn: dailyBreakdown.carriedIn
+        )
         NSDecimalRound(&rounded, &mutable, 2, .plain)
         return rounded
+    }
+
+    /// `ASK_ME` only: surplus from earlier days the user still has to rule on.
+    var pendingSurplus: Decimal { dailyBreakdown.pendingSurplus }
+
+    var hasPendingSurplusDecision: Bool {
+        activePeriod?.dailyMode == .ASK_ME && pendingSurplus > 0
+    }
+
+    var pendingSurplusAmount: String { formattedCurrency(pendingSurplus) }
+
+    /// Applies one choice to every day still awaiting it, then reloads.
+    func decidePendingSurplus(_ decision: DailySurplusDecision) async {
+        guard let period = activePeriod, !dailyBreakdown.undecidedDays.isEmpty else { return }
+
+        let updated = DailyBudgetCalculator.decisions(
+            applying: decision,
+            to: dailyBreakdown.undecidedDays,
+            existing: period.surplusDecisions
+        )
+        let revised = PeriodKey(
+            id: period.id,
+            startDate: period.startDate,
+            endDate: period.endDate,
+            mappingNode: period.mappingNode,
+            totalBudget: period.totalBudget,
+            currency: period.currency,
+            remainingStrategy: period.remainingStrategy,
+            periodType: period.periodType,
+            daysInPeriod: period.daysInPeriod,
+            carryOverAmount: period.carryOverAmount,
+            externalId: period.externalId,
+            dailyMode: period.dailyMode,
+            surplusDecisions: updated
+        )
+
+        do {
+            try await periodRepository.save(period: revised)
+            activePeriod = revised
+            await loadSpending()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func recalculateDailyBreakdown() {
+        guard let period = activePeriod else {
+            dailyBreakdown = .zero
+            return
+        }
+        dailyBreakdown = DailyBudgetCalculator.breakdown(
+            period: period,
+            reserved: reservedCharges.total,
+            spentByDay: spentByDay
+        )
     }
 
     private var daysElapsedInPeriod: Int {
@@ -148,18 +219,13 @@ class BudgetPeriodViewModel {
     }
 
     /// What's actually divisible: the budget, less the lump held back for day
-    /// one, less what's already gone, less anything set aside for charges still
-    /// to come. Legitimately goes negative when those outrun the budget.
+    /// one, less anything set aside for charges still to come. `DYNAMIC` also
+    /// nets off what's already been spent; the other modes account for that
+    /// day by day instead.
     private var freeToSpendPool: Decimal {
         guard let period = activePeriod else { return 0 }
-        return (period.totalBudget - period.carryOverAmount)
-            - spentBeforeToday
-            - reservedCharges.total
-    }
-
-    private var dynamicDailyRate: Decimal {
-        guard activePeriod != nil else { return 0 }
-        return freeToSpendPool / Decimal(remainingDaysInPeriod)
+        let pool = (period.totalBudget - period.carryOverAmount) - reservedCharges.total
+        return period.dailyMode == .DYNAMIC ? pool - spentBeforeToday : pool
     }
 
     var pillAmount: String {
@@ -237,10 +303,15 @@ class BudgetPeriodViewModel {
     var budgetFormula: BudgetFormulaBreakdown? {
         guard let period = activePeriod else { return nil }
 
-        let rate = dynamicDailyRate
+        let rate = dailyBreakdown.baseDaily
+        let carriedIn = dailyBreakdown.carriedIn
         let windowDays = period.windowDays(for: selectedSplitMode)
         let dayOneBonus = period.isFirstWindow(for: selectedSplitMode) ? period.carryOverAmount : 0
         let remaining = splitBudget - spentInSplit
+        // Only DYNAMIC re-divides what's left; the others always divide the
+        // whole pool across the whole period.
+        let isRebalanced = period.dailyMode == .DYNAMIC
+        let divisorDays = isRebalanced ? remainingDaysInPeriod : max(1, period.daysInPeriod)
 
         var poolLines = [
             BudgetFormulaLine(
@@ -255,7 +326,7 @@ class BudgetPeriodViewModel {
                 sign: .minus
             ))
         }
-        if spentBeforeToday != 0 {
+        if isRebalanced, spentBeforeToday != 0 {
             poolLines.append(BudgetFormulaLine(
                 label: String(localized: "Spent before today"),
                 amount: formattedCurrency(abs(spentBeforeToday)),
@@ -279,9 +350,18 @@ class BudgetPeriodViewModel {
         var leftLines = [
             BudgetFormulaLine(
                 label: splitWindowLabel(windowDays: windowDays),
-                amount: formattedCurrency(splitBudget - dayOneBonus)
+                amount: formattedCurrency(splitBudget - dayOneBonus - carriedIn)
             )
         ]
+        if carriedIn != 0 {
+            leftLines.append(BudgetFormulaLine(
+                label: carriedIn > 0
+                    ? String(localized: "Saved from earlier days")
+                    : String(localized: "Overspent on earlier days"),
+                amount: formattedCurrency(abs(carriedIn)),
+                sign: carriedIn > 0 ? .plus : .minus
+            ))
+        }
         if dayOneBonus > 0 {
             leftLines.append(BudgetFormulaLine(
                 label: String(localized: "Carried over to day one"),
@@ -302,10 +382,13 @@ class BudgetPeriodViewModel {
             sign: .equals
         ))
 
-        let days = remainingDaysInPeriod
+        let days = divisorDays
         return BudgetFormulaBreakdown(
-            subtitle: "\(period.remainingStrategy.displayName) · \(selectedSplitMode.displayTitle)",
+            subtitle: "\(period.dailyMode.displayTitle) · \(selectedSplitMode.displayTitle)",
             poolLines: poolLines,
+            fractionTitle: isRebalanced
+                ? String(localized: "Spread across the days left")
+                : String(localized: "Split across every day of the period"),
             numerator: formattedCurrency(freeToSpendPool),
             denominator: days == 1 ? String(localized: "1 day") : String(localized: "\(days) days"),
             dailyRate: formattedCurrency(rounded(rate)),
@@ -367,6 +450,40 @@ class BudgetPeriodViewModel {
 
     func refreshCarryOverPreview() async {
         carryOverPreview = try? await createBudgetPeriodUseCase.previewCarryOver()
+        previousPeriod = try? await periodRepository.getAllPeriods().first
+    }
+
+    /// Number of days the form currently spans, inclusive of both ends.
+    var formDurationDays: Int {
+        let calendar = Calendar.current
+        let days = calendar.dateComponents(
+            [.day],
+            from: calendar.startOfDay(for: formStartDate),
+            to: calendar.startOfDay(for: formEndDate)
+        ).day ?? 0
+        return max(1, days + 1)
+    }
+
+    /// Reuses the last period's amount, length, currency and behaviour, running
+    /// from today rather than repeating its old dates.
+    func applyPreviousValues() {
+        guard let previous = previousPeriod else { return }
+
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.minimumFractionDigits = 2
+        formatter.maximumFractionDigits = 2
+        formBudgetAmount = formatter.string(from: previous.totalBudget as NSDecimalNumber) ?? ""
+
+        let today = Calendar.current.startOfDay(for: Date())
+        formStartDate = today
+        formEndDate = Calendar.current.date(
+            byAdding: .day, value: max(1, previous.daysInPeriod) - 1, to: today
+        ) ?? today
+
+        formCurrency = Currency.find(byCode: previous.currency) ?? formCurrency
+        formRemainingStrategy = previous.remainingStrategy
+        formDailyBudgetMode = previous.dailyMode
     }
 
     func loadSpending() async {
@@ -408,11 +525,23 @@ class BudgetPeriodViewModel {
                     tx.isIncome ? total - tx.amount : total + tx.amount
                 }
 
+            spentByDay = Dictionary(grouping: allPeriodTransactions) {
+                calendar.startOfDay(for: $0.createdAt)
+            }
+            .mapValues { txs in
+                txs.reduce(Decimal.zero) { total, tx in
+                    tx.isIncome ? total - tx.amount : total + tx.amount
+                }
+            }
+
             if reservedChargesPreferenceRepository.isReserveUpcomingChargesEnabled() {
                 reservedCharges = try await calculateReservedChargesUseCase.execute(period: period)
             } else {
                 reservedCharges = .empty
             }
+
+            // Last: it reads both the reserve and the per-day spend above.
+            recalculateDailyBreakdown()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -428,10 +557,11 @@ class BudgetPeriodViewModel {
         let rawAmount = CurrencyInputFormatter.stripFormatting(formBudgetAmount)
         guard let amount = Decimal(string: rawAmount), amount > 0 else {
             errorMessage = String(localized: "Enter a valid amount")
+            // The amount field lives on step one, so send them back to it
+            // rather than leaving Apply looking broken.
+            formStep = 0
             return
         }
-
-        let days = Calendar.current.dateComponents([.day], from: formStartDate, to: formEndDate).day ?? 30
 
         let settings = BudgetSettings(
             totalBudget: amount,
@@ -439,8 +569,9 @@ class BudgetPeriodViewModel {
             startDate: formStartDate,
             endDate: formEndDate,
             currency: formCurrency.code,
-            daysInPeriod: max(1, days),
-            remainingBudgetStrategy: formRemainingStrategy
+            daysInPeriod: formDurationDays,
+            remainingBudgetStrategy: formRemainingStrategy,
+            dailyBudgetMode: formDailyBudgetMode
         )
 
         do {
@@ -452,6 +583,7 @@ class BudgetPeriodViewModel {
             }
             activePeriod = try await createBudgetPeriodUseCase.execute(settings: settings)
             showNewBudgetSheet = false
+            formStep = 0
             await refreshCarryOverPreview()
         } catch {
             errorMessage = error.localizedDescription
@@ -466,6 +598,7 @@ class BudgetPeriodViewModel {
         do {
             activePeriod = try await createBudgetPeriodUseCase.execute(settings: settings, carryOverDecision: include)
             showNewBudgetSheet = false
+            formStep = 0
             await refreshCarryOverPreview()
         } catch {
             errorMessage = error.localizedDescription
@@ -490,6 +623,8 @@ class BudgetPeriodViewModel {
         formEndDate = Calendar.current.date(byAdding: .month, value: 1, to: Date()) ?? Date()
         formCurrency = Currency.all.first { $0.code == "MXN" } ?? Currency.all[0]
         formRemainingStrategy = .SPLIT_EQUALLY
+        formDailyBudgetMode = .DYNAMIC
+        formStep = 0
     }
 
     func populateFormFromActivePeriod() {
@@ -503,6 +638,8 @@ class BudgetPeriodViewModel {
         formEndDate = period.effectiveEndDate
         formCurrency = Currency.find(byCode: period.currency) ?? Currency.all[0]
         formRemainingStrategy = period.remainingStrategy
+        formDailyBudgetMode = period.dailyMode
+        formStep = 0
     }
 }
 

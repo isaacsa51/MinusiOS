@@ -9,6 +9,9 @@ import SwiftData
 struct AppDependencies {
     let transactionRepository: any TransactionRepository
     let periodRepository: any PeriodRepository
+    let categoryRepository: any CategoryRepository
+    let savingsPocketRepository: any SavingsPocketRepository
+    let recurrentOccurrenceRepository: any RecurrentOccurrenceRepository
     let splitModePreferenceRepository: any SplitModePreferenceRepository
     let creditCardPreferenceRepository: any CreditCardPreferenceRepository
     let reservedChargesPreferenceRepository: any ReservedChargesPreferenceRepository
@@ -23,6 +26,9 @@ extension AppDependencies {
         return AppDependencies(
             transactionRepository: transactionRepository ?? TransactionRepositoryImpl(context: container.mainContext),
             periodRepository: periodRepository ?? PeriodReportRepositoryImpl(context: container.mainContext),
+            categoryRepository: CategoryRepositoryImpl(context: container.mainContext),
+            savingsPocketRepository: SavingsPocketRepositoryImpl(context: container.mainContext),
+            recurrentOccurrenceRepository: RecurrentOccurrenceRepositoryImpl(context: container.mainContext),
             splitModePreferenceRepository: UserDefaultsSplitModePreferenceRepository(),
             creditCardPreferenceRepository: UserDefaultsCreditCardPreferenceRepository(),
             reservedChargesPreferenceRepository: UserDefaultsReservedChargesPreferenceRepository()

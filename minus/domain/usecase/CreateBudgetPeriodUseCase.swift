@@ -61,7 +61,8 @@ class CreateBudgetPeriodUseCase {
             remainingStrategy: settings.remainingBudgetStrategy,
             periodType: settings.period,
             daysInPeriod: settings.getDaysForPeriod(),
-            carryOverAmount: firstDayBonus
+            carryOverAmount: firstDayBonus,
+            dailyMode: settings.dailyBudgetMode
         )
 
         try await repository.save(period: newPeriod)

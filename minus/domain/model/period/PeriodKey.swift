@@ -24,6 +24,10 @@ struct PeriodKey: Identifiable {
     let daysInPeriod: Int
     let carryOverAmount: Decimal
     let externalId: String?
+    let dailyMode: DailyBudgetMode
+    /// `ASK_ME` only: what the user chose for each past day's surplus, keyed by
+    /// `PeriodKey.dayKey(_:)`. Days absent from this map are still undecided.
+    let surplusDecisions: [String: DailySurplusDecision]
 
     init(
         id: UUID,
@@ -36,7 +40,9 @@ struct PeriodKey: Identifiable {
         periodType: BudgetPeriod,
         daysInPeriod: Int,
         carryOverAmount: Decimal = 0,
-        externalId: String? = nil
+        externalId: String? = nil,
+        dailyMode: DailyBudgetMode = .DYNAMIC,
+        surplusDecisions: [String: DailySurplusDecision] = [:]
     ) {
         self.id = id
         self.startDate = startDate
@@ -49,6 +55,8 @@ struct PeriodKey: Identifiable {
         self.daysInPeriod = daysInPeriod
         self.carryOverAmount = carryOverAmount
         self.externalId = externalId
+        self.dailyMode = dailyMode
+        self.surplusDecisions = surplusDecisions
     }
 }
 
@@ -90,8 +98,44 @@ extension PeriodKey {
         return daysSinceStart >= 0 && daysSinceStart < windowDays(for: mode)
     }
 
-    func splitAmount(for mode: BudgetPeriod, dailyRate: Decimal, referenceDate: Date = Date()) -> Decimal {
+    /// `carriedIn` is money that has accumulated into *today* (the
+    /// `CARRY_OVER` pot, or an `ASK_ME` carry decision). It is added once rather
+    /// than multiplied by the window, since it isn't a per-day rate.
+    func splitAmount(
+        for mode: BudgetPeriod,
+        dailyRate: Decimal,
+        carriedIn: Decimal = 0,
+        referenceDate: Date = Date()
+    ) -> Decimal {
         let bonus = isFirstWindow(for: mode, referenceDate: referenceDate) ? carryOverAmount : 0
-        return dailyRate * Decimal(windowDays(for: mode)) + bonus
+        return dailyRate * Decimal(windowDays(for: mode)) + carriedIn + bonus
     }
+
+    // MARK: - Surplus decision storage
+
+    static func dayKey(_ date: Date, calendar: Calendar = .current) -> String {
+        Self.dayKeyFormatter.string(from: calendar.startOfDay(for: date))
+    }
+
+    static func decodeSurplusDecisions(_ raw: String?) -> [String: DailySurplusDecision] {
+        guard let raw, !raw.isEmpty,
+              let data = raw.data(using: .utf8),
+              let pairs = try? JSONDecoder().decode([String: String].self, from: data)
+        else { return [:] }
+        return pairs.compactMapValues(DailySurplusDecision.init(rawValue:))
+    }
+
+    static func encodeSurplusDecisions(_ decisions: [String: DailySurplusDecision]) -> String? {
+        guard !decisions.isEmpty else { return nil }
+        let pairs = decisions.mapValues(\.rawValue)
+        guard let data = try? JSONEncoder().encode(pairs) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private static let dayKeyFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        return formatter
+    }()
 }

@@ -14,13 +14,11 @@ struct CategoryInputRow: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(viewModel.savedCategories) { category in
-                            if let name = category.name {
-                                CategoryBadgeView(
-                                    name: name,
-                                    isSelected: viewModel.categoryText == name,
-                                    onTap: { viewModel.selectCategory(category) }
-                                )
-                            }
+                            CategoryBadgeView(
+                                name: category.name,
+                                isSelected: viewModel.categoryText == category.name,
+                                onTap: { viewModel.selectCategory(category) }
+                            )
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .trailing)

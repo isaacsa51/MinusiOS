@@ -11,8 +11,33 @@ enum BudgetPeriod: String, CaseIterable {
     case daily, weekly, biweekly, monthly
 }
 
+/// What happens to money left over when a period *ends*.
 enum RemainingBudgetStrategy: String, CaseIterable {
     case ASK_ALWAYS, SPLIT_EQUALLY, ADD_TO_FIRST_DAY
+}
+
+/// How the daily amount is derived from the period's budget — a separate axis
+/// from `RemainingBudgetStrategy`, which only governs period boundaries.
+///
+/// Raw values are the wire format of the Android app's `split_mode` CSV column,
+/// so the two stay interchangeable without a mapping table.
+enum DailyBudgetMode: String, CaseIterable, Identifiable {
+    /// Remaining budget ÷ remaining days, recomputed every day.
+    case DYNAMIC
+    /// Unspent days pile onto the next day and keep accumulating.
+    case CARRY_OVER
+    /// The user decides each day what happens to the previous days' surplus.
+    case ASK_ME
+    /// Total ÷ total days, fixed for the whole period.
+    case STATIC
+
+    var id: String { rawValue }
+}
+
+/// What the user chose to do with an unused day's budget under `ASK_ME`.
+enum DailySurplusDecision: String {
+    case spreadOverRemaining = "SPREAD"
+    case carryToToday = "CARRY"
 }
 
 struct BudgetSettings {
@@ -26,9 +51,23 @@ struct BudgetSettings {
     var rollOverLimit: Decimal? = nil
     var rollOverCarryForward: Bool = false
     var remainingBudgetStrategy: RemainingBudgetStrategy = .ASK_ALWAYS
+    var dailyBudgetMode: DailyBudgetMode = .DYNAMIC
     var creditCardCutOff: Int? = nil
     
     func getDaysForPeriod() -> Int {
+        // An explicit end date is the authority: the user picked that window,
+        // so it must not be rounded up to the period type's nominal length —
+        // otherwise `daysInPeriod` and `endDate` describe different periods.
+        if let endDate {
+            let calendar = Calendar.current
+            let days = calendar.dateComponents(
+                [.day],
+                from: calendar.startOfDay(for: startDate),
+                to: calendar.startOfDay(for: endDate)
+            ).day ?? 0
+            return Swift.max(1, days + 1)
+        }
+
         let baseDays: Int
         
         switch period {

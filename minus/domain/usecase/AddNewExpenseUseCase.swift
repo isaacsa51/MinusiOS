@@ -10,18 +10,29 @@ import Foundation
 class AddNewExpenseUseCase {
     private let repository: TransactionRepository
     private let periodRepository: PeriodRepository
-    
+    private let categoryRepository: CategoryRepository
+
     // init the "constructor" of the repo, while inyecting on the variable repository itself
-    init(repository: TransactionRepository, periodRepo: PeriodRepository) {
+    init(
+        repository: TransactionRepository,
+        periodRepo: PeriodRepository,
+        categoryRepo: CategoryRepository
+    ) {
         self.repository = repository
         self.periodRepository = periodRepo
+        self.categoryRepository = categoryRepo
     }
-    
+
+    /// `categoryName` is whatever the user typed; the category row is resolved
+    /// (and created, and its usage recorded) from it here, so no caller has to
+    /// invent a category id.
     func execute(
         amount: Decimal,
-        categoryId: UUID,
         categoryName: String?,
         isIncome: Bool = false,
+        /// Set for income and decreases — the amount moves the budget instead
+        /// of recording a purchase. Travels in the CSV as `is_adjustment`.
+        isAdjustment: Bool = false,
         isCreditCardCharge: Bool = false,
         recurrentFrequency: RecurrentFrequency? = nil,
         recurrentEndDate: Date? = nil,
@@ -41,7 +52,12 @@ class AddNewExpenseUseCase {
                 throw TransactionError.invalidSubscriptionDay
             }
         }
-    
+
+        let category = try await categoryRepository.findOrCreate(name: categoryName ?? "")
+        // An uncategorized transaction has no category row to point at, so it
+        // gets a placeholder. Only a categorized row's id is meaningful.
+        let categoryId = category?.id ?? UUID()
+
         let transaction = Transaction(
             id: UUID(),
             amount: amount,
@@ -53,10 +69,13 @@ class AddNewExpenseUseCase {
             recurrentEndDate: recurrentEndDate,
             subscriptionDay: subscriptionDay,
             categoryId: categoryId,
-            categoryName: categoryName,
+            // The resolved row's name, so the transaction and the category
+            // agree on spelling and whitespace.
+            categoryName: category?.name ?? categoryName,
             isIncome: isIncome,
             isCreditCardCharge: isCreditCardCharge,
-            extraNote: Self.normalized(extraNote)
+            extraNote: Self.normalized(extraNote),
+            isAdjustment: isAdjustment
         )
         
         try await repository.save(transaction: transaction)

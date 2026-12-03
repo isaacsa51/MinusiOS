@@ -160,6 +160,9 @@ struct SettingsView: View {
             viewModel = SettingsViewModel(
                 periodRepo: dependencies.periodRepository,
                 transactionRepo: dependencies.transactionRepository,
+                categoryRepo: dependencies.categoryRepository,
+                savingsPocketRepo: dependencies.savingsPocketRepository,
+                recurrentOccurrenceRepo: dependencies.recurrentOccurrenceRepository,
                 splitModePreferenceRepo: dependencies.splitModePreferenceRepository,
                 creditCardPreferenceRepo: dependencies.creditCardPreferenceRepository
             )

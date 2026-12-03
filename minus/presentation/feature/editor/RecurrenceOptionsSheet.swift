@@ -57,7 +57,9 @@ struct RecurrenceOptionsSheet: View {
 
     private var frequencyRow: some View {
         Menu {
-            ForEach([RecurrentFrequency.WEEKLY, .BIWEEKLY, .MONTHLY], id: \.self) { freq in
+            // Same options, in the same order, as the Android picker. `DAILY` is
+            // deliberately absent: Android cannot read it back.
+            ForEach([RecurrentFrequency.ONCE, .WEEKLY, .BIWEEKLY, .MONTHLY], id: \.self) { freq in
                 Button {
                     viewModel.selectedFrequency = freq
                 } label: {
