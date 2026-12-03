@@ -17,7 +17,13 @@ struct SavingsPocket: Identifiable, Equatable {
     let targetDate: Date?
     let createdAt: Date
 
-    /// Android treats a nameless pocket as the single "goal" pocket that drives
-    /// the savings card, rather than one of the user's named ones.
+    /// A nameless pocket is the single "goal" pocket that drives the savings
+    /// card, rather than one of the user's named ones.
     var isGoalPocket: Bool { name.isEmpty }
+
+    /// What to call it on screen: the goal pocket has no name of its own, and
+    /// the blank it would otherwise show says nothing.
+    var displayName: String {
+        isGoalPocket ? String(localized: "Savings goal") : name
+    }
 }

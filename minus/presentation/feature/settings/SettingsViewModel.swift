@@ -19,12 +19,19 @@ class SettingsViewModel {
     private let importBackupUseCase: ImportBackupUseCase
     private let splitModePreferenceRepository: SplitModePreferenceRepository
     private let creditCardPreferenceRepository: CreditCardPreferenceRepository
+    private let savingsPreferencesRepository: SavingsPreferencesRepository
+    private let syncGoalPocketUseCase: SyncGoalPocketUseCase
+
+    /// Mirrored here so the form can bind to it; every change is written
+    /// straight through.
+    var savingsPreferences: SavingsPreferences
 
     init(
         periodRepo: PeriodRepository,
         transactionRepo: TransactionRepository,
         categoryRepo: CategoryRepository,
         savingsPocketRepo: SavingsPocketRepository,
+        savingsPreferencesRepo: SavingsPreferencesRepository,
         recurrentOccurrenceRepo: RecurrentOccurrenceRepository,
         splitModePreferenceRepo: SplitModePreferenceRepository,
         creditCardPreferenceRepo: CreditCardPreferenceRepository
@@ -44,6 +51,27 @@ class SettingsViewModel {
         )
         self.splitModePreferenceRepository = splitModePreferenceRepo
         self.creditCardPreferenceRepository = creditCardPreferenceRepo
+        self.savingsPreferencesRepository = savingsPreferencesRepo
+        self.savingsPreferences = savingsPreferencesRepo.getSavingsPreferences()
+        self.syncGoalPocketUseCase = SyncGoalPocketUseCase(
+            pocketRepository: savingsPocketRepo, preferencesRepository: savingsPreferencesRepo
+        )
+    }
+
+    /// Writes the preferences through and reconciles the goal pocket, so
+    /// setting a goal here gives the analytics screen something to fill.
+    func updateSavingsPreferences(_ updated: SavingsPreferences) {
+        let previous = savingsPreferences
+        savingsPreferences = updated
+        savingsPreferencesRepository.setSavingsPreferences(updated)
+
+        Task {
+            do {
+                try await syncGoalPocketUseCase.execute(previous: previous, updated: updated)
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
     }
 
     func exportCSV() async {

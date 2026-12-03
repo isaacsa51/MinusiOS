@@ -11,6 +11,7 @@ struct AppDependencies {
     let periodRepository: any PeriodRepository
     let categoryRepository: any CategoryRepository
     let savingsPocketRepository: any SavingsPocketRepository
+    let savingsPreferencesRepository: any SavingsPreferencesRepository
     let recurrentOccurrenceRepository: any RecurrentOccurrenceRepository
     let splitModePreferenceRepository: any SplitModePreferenceRepository
     let creditCardPreferenceRepository: any CreditCardPreferenceRepository
@@ -28,6 +29,7 @@ extension AppDependencies {
             periodRepository: periodRepository ?? PeriodReportRepositoryImpl(context: container.mainContext),
             categoryRepository: CategoryRepositoryImpl(context: container.mainContext),
             savingsPocketRepository: SavingsPocketRepositoryImpl(context: container.mainContext),
+            savingsPreferencesRepository: UserDefaultsSavingsPreferencesRepository(),
             recurrentOccurrenceRepository: RecurrentOccurrenceRepositoryImpl(context: container.mainContext),
             splitModePreferenceRepository: UserDefaultsSplitModePreferenceRepository(),
             creditCardPreferenceRepository: UserDefaultsCreditCardPreferenceRepository(),

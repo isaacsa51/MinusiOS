@@ -16,11 +16,88 @@ class AnalyticsViewModel {
     private let getCurrentPeriodUseCase: GetCurrentPeriodIdIUseCase
     private let getPeriodUseCase: GetPeriodUseCase
     private let getPeriodAnalyticsUseCase: GetPeriodAnalyticsUseCase
+    private let transactionRepository: TransactionRepository
+    private let pocketRepository: (any SavingsPocketRepository)?
+    private let preferencesRepository: (any SavingsPreferencesRepository)?
+    private let recordPocketEntryUseCase: RecordPocketEntryUseCase?
+    private let syncGoalPocketUseCase: SyncGoalPocketUseCase?
 
-    init(periodRepo: PeriodRepository, transactionRepo: TransactionRepository) {
+    /// Savings is optional so the categories-graph tests, which care about
+    /// nothing else, can build this without a pocket store.
+    init(
+        periodRepo: PeriodRepository,
+        transactionRepo: TransactionRepository,
+        pocketRepo: (any SavingsPocketRepository)? = nil,
+        savingsPreferencesRepo: (any SavingsPreferencesRepository)? = nil
+    ) {
         self.getCurrentPeriodUseCase = GetCurrentPeriodIdIUseCase(repository: periodRepo)
         self.getPeriodUseCase = GetPeriodUseCase(repository: periodRepo)
         self.getPeriodAnalyticsUseCase = GetPeriodAnalyticsUseCase(transactionRepository: transactionRepo)
+        self.transactionRepository = transactionRepo
+        self.pocketRepository = pocketRepo
+        self.preferencesRepository = savingsPreferencesRepo
+        self.recordPocketEntryUseCase = RecordPocketEntryUseCase(
+            transactionRepository: transactionRepo, periodRepository: periodRepo
+        )
+        if let pocketRepo, let savingsPreferencesRepo {
+            self.syncGoalPocketUseCase = SyncGoalPocketUseCase(
+                pocketRepository: pocketRepo, preferencesRepository: savingsPreferencesRepo
+            )
+        } else {
+            self.syncGoalPocketUseCase = nil
+        }
+        self.savingsPreferences = savingsPreferencesRepo?.getSavingsPreferences() ?? .default
+    }
+
+    // MARK: - Savings pockets
+
+    private(set) var savingsPreferences: SavingsPreferences = .default
+    private(set) var pocketStatuses: [SavingsPocketStatus] = []
+    /// What moved in and out of pockets during the period on screen.
+    private(set) var pocketFlow: PocketFlow?
+
+    func loadSavings() async {
+        savingsPreferences = preferencesRepository?.getSavingsPreferences() ?? .default
+
+        guard let pocketRepository else {
+            pocketStatuses = []
+            pocketFlow = nil
+            return
+        }
+
+        do {
+            try await syncGoalPocketUseCase?.execute(updated: savingsPreferences)
+            let pockets = try await pocketRepository.getSavingsPockets()
+            // Balances are lifetime, not per period: a pocket holds what has
+            // ever been put in it.
+            let allTransactions = try await transactionRepository.getAllTransactions()
+            pocketStatuses = SavingsPocketCalculator.statuses(of: pockets, in: allTransactions)
+            pocketFlow = SavingsPocketCalculator.flow(
+                in: displayedPeriod.map { period in
+                    allTransactions.filter { $0.periodId == period.id }
+                } ?? []
+            )
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func deposit(_ amount: Decimal, into pocket: SavingsPocket) async {
+        await recordEntry { try await self.recordPocketEntryUseCase?.deposit(amount, into: pocket) }
+    }
+
+    func withdraw(_ amount: Decimal, from pocket: SavingsPocket) async {
+        await recordEntry { try await self.recordPocketEntryUseCase?.withdraw(amount, from: pocket) }
+    }
+
+    private func recordEntry(_ action: () async throws -> Void) async {
+        do {
+            try await action()
+            await load(periodId: displayedPeriod?.id)
+            await loadSavings()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     func load(periodId: UUID? = nil) async {
@@ -139,7 +216,7 @@ class AnalyticsViewModel {
     }
 
     var idealSavings: Decimal {
-        (displayedPeriod?.totalBudget ?? 0) * 0.20
+        (displayedPeriod?.totalBudget ?? 0) * Decimal(savingsPreferences.savingsPct) / 100
     }
 
     var actualSavings: Decimal {
@@ -159,9 +236,21 @@ class AnalyticsViewModel {
         "\(Int((savingsAchievementRatio * 100).rounded()))%"
     }
 
-    var sixPeriodProjectionText: String {
-        let projected = idealSavings * 6
-        return "\(formattedAmount(idealSavings)) \u{00D7} 6 = \(formattedAmount(projected))"
+    /// How many periods the projection runs over: the goal's own horizon when
+    /// there is one, and otherwise the plain six-period example.
+    var projectionPeriods: Int {
+        savingsPreferences.savingsGoalMonths.flatMap { $0 > 0 ? $0 : nil } ?? 6
+    }
+
+    /// What to put aside each period. A goal says it outright; without one it
+    /// is just the configured share of the budget.
+    var perPeriodSavingsTarget: Decimal {
+        savingsPreferences.projectedPerPeriod() ?? idealSavings
+    }
+
+    var projectionText: String {
+        let projected = perPeriodSavingsTarget * Decimal(projectionPeriods)
+        return "\(formattedAmount(perPeriodSavingsTarget)) \u{00D7} \(projectionPeriods) = \(formattedAmount(projected))"
     }
 
     var hasRecurringPayments: Bool {

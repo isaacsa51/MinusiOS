@@ -16,6 +16,7 @@ struct SettingsView: View {
     @AppStorage("creditCardCutoffDay") private var creditCardCutoffDay = 0
     @AppStorage("useTransactionNotes") private var useTransactionNotes = false
     @State private var viewModel: SettingsViewModel?
+    @State private var goalAmountText = ""
     @State private var showCutoffPrompt = false
     @State private var cutoffDayInput = ""
     @State private var showFileImporter = false
@@ -107,6 +108,78 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
+            Section("Savings") {
+                if let viewModel {
+                    Picker("Split", selection: Binding(
+                        get: { viewModel.savingsPreferences.preset },
+                        set: { viewModel.updateSavingsPreferences(viewModel.savingsPreferences.applying($0)) }
+                    )) {
+                        ForEach(SavingsSplitPreset.allCases, id: \.self) { preset in
+                            Text(preset.displayName).tag(preset)
+                        }
+                    }
+
+                    Text("\(viewModel.savingsPreferences.needsPct)% needs · \(viewModel.savingsPreferences.wantsPct)% wants · \(viewModel.savingsPreferences.savingsPct)% savings")
+                        .font(.footnote)
+                        .foregroundStyle(Color.minus.textSecondary)
+
+                    if viewModel.savingsPreferences.preset == .custom {
+                        Stepper(
+                            "Savings \(viewModel.savingsPreferences.savingsPct)%",
+                            value: Binding(
+                                get: { viewModel.savingsPreferences.savingsPct },
+                                set: { newValue in
+                                    var updated = viewModel.savingsPreferences
+                                    updated.savingsPct = newValue
+                                    // Needs and wants share whatever is left,
+                                    // so the three always add up to a budget.
+                                    let remaining = 100 - newValue
+                                    updated.needsPct = (remaining * 5) / 8
+                                    updated.wantsPct = remaining - updated.needsPct
+                                    viewModel.updateSavingsPreferences(updated)
+                                }
+                            ),
+                            in: 0...100,
+                            step: 5
+                        )
+                    }
+
+                    HStack {
+                        Text("Goal")
+                        Spacer()
+                        TextField("None", text: Binding(
+                            get: { goalAmountText },
+                            set: { goalAmountText = $0 }
+                        ))
+                        .keyboardType(.decimalPad)
+                        .multilineTextAlignment(.trailing)
+                        .frame(maxWidth: 140)
+                        .onSubmit { commitGoalAmount(viewModel) }
+                    }
+
+                    Stepper(
+                        viewModel.savingsPreferences.savingsGoalMonths.map {
+                            $0 == 1
+                                ? String(localized: "Over 1 period")
+                                : String(localized: "Over \($0) periods")
+                        } ?? String(localized: "No horizon set"),
+                        value: Binding(
+                            get: { viewModel.savingsPreferences.savingsGoalMonths ?? 6 },
+                            set: { newValue in
+                                var updated = viewModel.savingsPreferences
+                                updated.savingsGoalMonths = newValue
+                                viewModel.updateSavingsPreferences(updated)
+                            }
+                        ),
+                        in: 1...60
+                    )
+                }
+
+                Text("Sets the share of your budget the analytics screen measures you against. A goal also creates a savings pocket to put money into.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
             Section("Data") {
                 Button {
                     Task { await viewModel?.exportCSV() }
@@ -157,15 +230,20 @@ struct SettingsView: View {
             reserveUpcomingCharges = dependencies.reservedChargesPreferenceRepository
                 .isReserveUpcomingChargesEnabled()
             guard viewModel == nil else { return }
-            viewModel = SettingsViewModel(
+            let vm = SettingsViewModel(
                 periodRepo: dependencies.periodRepository,
                 transactionRepo: dependencies.transactionRepository,
                 categoryRepo: dependencies.categoryRepository,
                 savingsPocketRepo: dependencies.savingsPocketRepository,
+                savingsPreferencesRepo: dependencies.savingsPreferencesRepository,
                 recurrentOccurrenceRepo: dependencies.recurrentOccurrenceRepository,
                 splitModePreferenceRepo: dependencies.splitModePreferenceRepository,
                 creditCardPreferenceRepo: dependencies.creditCardPreferenceRepository
             )
+            viewModel = vm
+            if let existing = vm.savingsPreferences.savingsGoalAmount {
+                goalAmountText = "\(existing)"
+            }
         }
         .sheet(isPresented: Binding(
             get: { viewModel?.exportedFileURL != nil },
@@ -200,6 +278,24 @@ struct SettingsView: View {
             Text("Enter the day of the month your credit card cuts off.")
         }
     }
+
+    /// A blank field clears the goal. Anything that doesn't parse is left
+    /// alone rather than silently wiping what was already set.
+    private func commitGoalAmount(_ viewModel: SettingsViewModel) {
+        var updated = viewModel.savingsPreferences
+        let trimmed = goalAmountText.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if trimmed.isEmpty {
+            updated.savingsGoalAmount = nil
+        } else if let value = Decimal(string: CurrencyInputFormatter.stripFormatting(trimmed)),
+                  value > 0 {
+            updated.savingsGoalAmount = value
+        } else {
+            return
+        }
+
+        viewModel.updateSavingsPreferences(updated)
+    }
 }
 
 #Preview {
@@ -207,4 +303,5 @@ struct SettingsView: View {
         SettingsView()
             .environment(ThemeManager())
     }
+
 }

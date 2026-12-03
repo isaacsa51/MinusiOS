@@ -30,6 +30,7 @@ struct minusApp: App {
             periodRepository: periodRepository,
             categoryRepository: categoryRepository,
             savingsPocketRepository: SavingsPocketRepositoryImpl(context: container.mainContext),
+            savingsPreferencesRepository: UserDefaultsSavingsPreferencesRepository(),
             recurrentOccurrenceRepository: RecurrentOccurrenceRepositoryImpl(context: container.mainContext),
             splitModePreferenceRepository: UserDefaultsSplitModePreferenceRepository(),
             creditCardPreferenceRepository: UserDefaultsCreditCardPreferenceRepository(),

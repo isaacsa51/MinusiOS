@@ -12,6 +12,7 @@ struct AnalyticsView: View {
     @State private var graphMode: GraphMode = .trend
     @State private var timeRangeMode: TimeRangeMode = .total
     @State private var pageIndex = 0
+    @State private var pocketBeingEdited: SavingsPocket?
 
     var periodId: UUID? = nil
 
@@ -46,9 +47,20 @@ struct AnalyticsView: View {
         }
         .task {
             guard viewModel == nil else { return }
-            let vm = AnalyticsViewModel(periodRepo: dependencies.periodRepository, transactionRepo: dependencies.transactionRepository)
+            let vm = AnalyticsViewModel(
+                periodRepo: dependencies.periodRepository,
+                transactionRepo: dependencies.transactionRepository,
+                pocketRepo: dependencies.savingsPocketRepository,
+                savingsPreferencesRepo: dependencies.savingsPreferencesRepository
+            )
             viewModel = vm
             await vm.load(periodId: periodId)
+            await vm.loadSavings()
+        }
+        .sheet(item: $pocketBeingEdited) { pocket in
+            if let viewModel {
+                PocketEntrySheet(pocket: pocket, viewModel: viewModel)
+            }
         }
     }
 
@@ -102,6 +114,8 @@ struct AnalyticsView: View {
                     categoryBreakdownCard(viewModel)
 
                     savingsRecommendationCard(viewModel)
+
+                    savingsPocketsCard(viewModel)
                 }
                 .padding(20)
             }
@@ -330,11 +344,13 @@ struct AnalyticsView: View {
                 .foregroundStyle(Color.minus.textSecondary)
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("The 50/30/20 method splits your budget into 50% needs, 30% wants, and 20% savings — helping you control spending and save consistently.")
+                Text("Your split puts \(viewModel.savingsPreferences.needsPct)% towards needs, \(viewModel.savingsPreferences.wantsPct)% towards wants and \(viewModel.savingsPreferences.savingsPct)% into savings — a way to keep spending in check and put money aside consistently.")
 
-                Text("If you save 20% every period for about 6 periods, you could build:")
+                Text(viewModel.savingsPreferences.savingsGoalAmount == nil
+                     ? String(localized: "Keep that up for \(viewModel.projectionPeriods) periods and you could build:")
+                     : String(localized: "To reach your goal in \(viewModel.projectionPeriods) periods, put aside:"))
 
-                Text(viewModel.sixPeriodProjectionText)
+                Text(viewModel.projectionText)
                     .fontWeight(.bold)
                     .foregroundStyle(Color.minus.textPrimary)
             }
@@ -409,6 +425,48 @@ struct AnalyticsView: View {
         .padding(20)
         .background(Color.minus.surface)
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func savingsPocketsCard(_ viewModel: AnalyticsViewModel) -> some View {
+        if !viewModel.pocketStatuses.isEmpty {
+            VStack(alignment: .leading, spacing: 16) {
+                Label("Savings pockets", systemImage: "tray.full")
+                    .font(.subheadline)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Color.minus.textSecondary)
+
+                if let flow = viewModel.pocketFlow {
+                    HStack(spacing: 16) {
+                        savingsLegendRow(
+                            title: "Added this period",
+                            value: viewModel.formattedAmount(flow.added),
+                            color: Color.minus.primaryAction
+                        )
+                        savingsLegendRow(
+                            title: "Taken back",
+                            value: viewModel.formattedAmount(flow.withdrawn),
+                            color: Color.minus.textSecondary
+                        )
+                    }
+                }
+
+                VStack(spacing: 14) {
+                    ForEach(viewModel.pocketStatuses) { status in
+                        PocketRow(
+                            status: status,
+                            balanceText: viewModel.formattedAmount(status.balance),
+                            targetText: status.pocket.target.map { viewModel.formattedAmount($0) },
+                            onTap: { pocketBeingEdited = status.pocket }
+                        )
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(20)
+            .background(Color.minus.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }
     }
 
     private func savingsLegendRow(title: LocalizedStringKey, value: String, color: Color) -> some View {
@@ -503,5 +561,143 @@ private class PreviewTransactionRepository: TransactionRepository {
                 transactionRepository: PreviewTransactionRepository(),
                 periodRepository: PreviewPeriodRepository()
             ))
+    }
+}
+
+/// One pocket: what's in it, and how close that is to its target.
+private struct PocketRow: View {
+    let status: SavingsPocketStatus
+    let balanceText: String
+    let targetText: String?
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(status.pocket.displayName)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Color.minus.textPrimary)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 8)
+
+                    (
+                        Text(balanceText)
+                            .font(.system(size: 18, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color.minus.textPrimary)
+                        + Text(targetText.map { " / \($0)" } ?? "")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Color.minus.textSecondary)
+                    )
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                }
+
+                if let progress = status.progress {
+                    ProgressView(value: progress)
+                        .tint(Color.minus.primaryAction)
+                }
+
+                if let targetDate = status.pocket.targetDate {
+                    Text("By \(Self.dateFormatter.string(from: targetDate))")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.minus.textSecondary)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private static let dateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .medium
+        return f
+    }()
+}
+
+/// Putting money into a pocket, or taking it back out.
+private struct PocketEntrySheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let pocket: SavingsPocket
+    let viewModel: AnalyticsViewModel
+
+    @State private var amountText = ""
+
+    private var amount: Decimal? {
+        let raw = CurrencyInputFormatter.stripFormatting(amountText)
+        guard let value = Decimal(string: raw), value > 0 else { return nil }
+        return value
+    }
+
+    var body: some View {
+        VStack(spacing: 24) {
+            Text(pocket.displayName)
+                .font(.system(size: 22, weight: .bold))
+                .foregroundStyle(Color.minus.textPrimary)
+                .padding(.top, 24)
+
+            TextField("0.00", text: $amountText)
+                .font(.system(size: 44, weight: .bold, design: .rounded))
+                .keyboardType(.decimalPad)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(Color.minus.textPrimary)
+                .onChange(of: amountText) { _, newValue in
+                    let formatted = CurrencyInputFormatter.format(
+                        CurrencyInputFormatter.stripFormatting(newValue)
+                    )
+                    if formatted != newValue { amountText = formatted }
+                }
+
+            Text("Putting money aside takes it out of what you can spend; taking it back returns it.")
+                .font(.system(size: 13))
+                .foregroundStyle(Color.minus.textSecondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
+
+            HStack(spacing: 10) {
+                Button {
+                    guard let amount else { return }
+                    Task {
+                        await viewModel.withdraw(amount, from: pocket)
+                        dismiss()
+                    }
+                } label: {
+                    Text("Take out")
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
+                        .overlay {
+                            Capsule().stroke(Color.minus.textSecondary.opacity(0.4), lineWidth: 1)
+                        }
+                        .foregroundStyle(Color.minus.textPrimary)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    guard let amount else { return }
+                    Task {
+                        await viewModel.deposit(amount, into: pocket)
+                        dismiss()
+                    }
+                } label: {
+                    Text("Put aside")
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
+                        .background(Color.minus.primaryAction)
+                        .foregroundStyle(.white)
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            .disabled(amount == nil)
+            .opacity(amount == nil ? 0.5 : 1)
+            .padding(.horizontal, 20)
+            .padding(.bottom, 20)
+        }
+        .background(Color.minus.background.ignoresSafeArea())
+        .presentationSizing(.fitted)
     }
 }

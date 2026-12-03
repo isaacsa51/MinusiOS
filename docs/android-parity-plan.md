@@ -306,14 +306,29 @@ contra la copia en vez del original.
 
 ---
 
-## Fase 3 — Bolsillos de ahorro (savings pockets)
+## Fase 3 — Bolsillos de ahorro (savings pockets) ✅
 
 `domain/calculator/SavingsPockets.kt` · `domain/usecase/SyncGoalPocketUseCase.kt` ·
 `presentation/ui/analytics/SavingsPocketsCard.kt` ·
 `presentation/ui/settings/savings/SavingsPreferencesEditor.kt`
 
-iOS ya tiene el modelo y el store (del trabajo de CSV) y ya muestra la
-recomendación 50/30/20 en Analytics. Falta la parte que mueve dinero.
+Implementada el 2026-12-03. Dos cosas que hubo que resolver y conviene no
+re-decidir:
+
+- **Los ids de bolsillo tienen que ser numéricos.** Android lee `pocket_id` con
+  `toLongOrNull()?.takeIf { it > 0 }`, así que un UUID se descartaría en
+  silencio y el bolsillo creado en iOS no llegaría nunca. `newPocketId` usa
+  milisegundos de época, igual que Android.
+- **El signo del aporte.** En el CSV un aporte es monto positivo y un retiro
+  negativo; iOS guarda magnitud más `isIncome`. Apartar dinero se registra como
+  gasto-ajuste y recuperarlo como ingreso-ajuste, y el saldo lee ese flag para
+  recomponer el signo. Misma traducción que los ingresos en la paridad del CSV.
+
+De paso, la tarjeta de ahorro de Analytics tenía 20% y seis periodos
+hardcodeados; ahora sale de las preferencias, y con objetivo muestra cuánto
+apartar por periodo para llegar en plazo.
+
+**Sin verificar visualmente**, como el resto de la UI de estas fases.
 
 ### Saldo de un bolsillo
 
@@ -611,8 +626,8 @@ de normalización de montos no se pierde.
 ```
 Fase 0           cimientos, 0.6 incluida            ← hecho
 Fase 1 + 2       Subscriptions y marcar pagado      ← hecho
-Fase 3           bolsillos de ahorro                ← siguiente (0.4 ya está hecha)
-Fase 0.3 + 4 + 5 categorías: límites, split, ranking
+Fase 3           bolsillos de ahorro                ← hecho
+Fase 4 + 5       categorías: límites, split, ranking ← siguiente (0.3 ya está hecha)
 Fase 6           onboarding y tutoriales
 Fase 7           pantallas de soporte
 Fase 8           búsqueda en historial (alcance recortado)
