@@ -20,6 +20,36 @@ struct ImportBackupResult {
     let importedRecurrentOccurrences: Int
 }
 
+/// What a backup file holds, read without writing any of it.
+struct ImportBackupPreview: Equatable {
+    /// Transactions landing in the file's own current period, recurring
+    /// templates excluded — the figure that answers "how much is in here".
+    let currentPeriodTransactions: Int
+    let totalTransactions: Int
+    let recurringPayments: Int
+    let completedPeriods: Int
+    let savingsPockets: Int
+    let resolvedOccurrences: Int
+    let budgetTotal: Decimal?
+    let currencyCode: String
+    let periodStart: Date?
+    let periodEnd: Date?
+    /// Rows the file carries that can't be read, and will be left out.
+    let discardedRows: Int
+    /// The file carries a budget of its own, which will take over from the
+    /// active one.
+    let replacesActiveBudget: Bool
+
+    /// A file that would replace the active budget *and* has rows it can't
+    /// read is not worth the trade: the user would lose what they have for an
+    /// incomplete copy. Android refuses the same case.
+    var isBlocked: Bool { replacesActiveBudget && discardedRows > 0 }
+
+    var isEmpty: Bool {
+        totalTransactions == 0 && completedPeriods == 0 && !replacesActiveBudget
+    }
+}
+
 enum ImportBackupError: LocalizedError, Equatable {
     case emptyFile
     case missingHeader
@@ -55,53 +85,38 @@ class ImportBackupUseCase {
         self.recurrentOccurrenceRepository = recurrentOccurrenceRepository
     }
 
+    /// Reads the file and reports what it holds, without writing anything.
+    /// Importing replaces the active budget, so the user gets to see what
+    /// they're trading before it happens.
+    func preview(csv: String) throws -> ImportBackupPreview {
+        let parsed = try parse(csv: csv)
+        let currentPeriodId = Self.nonEmpty(parsed.metaFields?["current_period_id"])
+        let oneOffs = parsed.rows.filter { !$0.isRecurrent }
+
+        return ImportBackupPreview(
+            currentPeriodTransactions: currentPeriodId
+                .map { id in oneOffs.filter { $0.externalPeriodId == id }.count }
+                ?? oneOffs.count,
+            totalTransactions: parsed.rows.count,
+            recurringPayments: parsed.rows.filter(\.isRecurrent).count,
+            completedPeriods: parsed.archivedRows.count,
+            savingsPockets: parsed.pockets.count,
+            resolvedOccurrences: parsed.occurrences.count,
+            budgetTotal: Self.nonEmpty(parsed.metaFields?["budget_total"])
+                .flatMap { Decimal(string: $0) },
+            currencyCode: Self.nonEmpty(parsed.metaFields?["currency_code"]) ?? "USD",
+            periodStart: Self.nonEmpty(parsed.metaFields?["budget_start_date"])
+                .flatMap { Self.dateFormatter.date(from: $0) },
+            periodEnd: Self.nonEmpty(parsed.metaFields?["budget_end_date"])
+                .flatMap { Self.dateFormatter.date(from: $0) },
+            discardedRows: parsed.discardedRows,
+            replacesActiveBudget: parsed.metaFields != nil
+        )
+    }
+
     func execute(csv: String) async throws -> ImportBackupResult {
-        var lines = csv
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .split(separator: "\n", omittingEmptySubsequences: true)
-            .map(String.init)
-
-        guard !lines.isEmpty else { throw ImportBackupError.emptyFile }
-
-        let header = parseCSVLine(lines.removeFirst())
-        guard header.contains("date"), header.contains("amount") else {
-            throw ImportBackupError.missingHeader
-        }
-        let columnIndex = Dictionary(uniqueKeysWithValues: header.enumerated().map { ($1, $0) })
-
-        var metaFields: [String: String]?
-        // Past periods, keyed by their external (Android) id. Each carries the
-        // budget total and date range that nothing else in the file records.
-        var archivedRows: [String: [String: String]] = [:]
-        var transactionRows: [[String: String]] = []
-        var pockets: [SavingsPocket] = []
-        var occurrences: [RecurrentOccurrence] = []
-
-        for line in lines {
-            let fields = parseCSVLine(line)
-            var row: [String: String] = [:]
-            for (name, index) in columnIndex where index < fields.count {
-                row[name] = fields[index]
-            }
-            switch row["date"] {
-            case "__META__":
-                metaFields = row
-            case "__ARCHIVED__":
-                if let externalId = Self.nonEmpty(row["period_id"]) {
-                    archivedRows[externalId] = row
-                }
-            case "__POCKET__":
-                if let pocket = Self.pocket(from: row) {
-                    pockets.append(pocket)
-                }
-            case "__PAID_OCCURRENCE__":
-                if let occurrence = Self.recurrentOccurrence(from: row) {
-                    occurrences.append(occurrence)
-                }
-            default:
-                transactionRows.append(row)
-            }
-        }
+        let parsed = try parse(csv: csv)
+        let metaFields = parsed.metaFields
 
         let creditCardCutoffDay = metaFields?["credit_card_cutoff_day"].flatMap { Int($0) }
         let dailyBudgetMode = Self.nonEmpty(metaFields?["split_mode"])
@@ -119,7 +134,7 @@ class ImportBackupUseCase {
             periodIdCache[currentExternalId] = localId
         }
 
-        for (externalId, row) in archivedRows where periodIdCache[externalId] == nil {
+        for (externalId, row) in parsed.archivedRows where periodIdCache[externalId] == nil {
             periodIdCache[externalId] = try await resolvedPeriodId(
                 forExternalId: externalId,
                 fallback: { self.period(from: row, externalId: externalId) },
@@ -127,15 +142,15 @@ class ImportBackupUseCase {
             )
         }
 
-        try await savingsPocketRepository.save(savingsPockets: pockets)
-        try await recurrentOccurrenceRepository.save(recurrentOccurrences: occurrences)
+        try await savingsPocketRepository.save(savingsPockets: parsed.pockets)
+        try await recurrentOccurrenceRepository.save(recurrentOccurrences: parsed.occurrences)
 
         // One row per distinct name, the way Android's importer does it, so a
         // category's usage count reflects how many categories came in rather
         // than how many transactions mentioned them. Without this an imported
         // backup would leave the editor with no suggestions at all.
         var categoryIdsByName: [String: UUID] = [:]
-        for name in Set(transactionRows.compactMap { Self.nonEmpty($0["category"]) ?? Self.nonEmpty($0["comment"]) }) {
+        for name in Set(parsed.rows.compactMap(\.categoryName)) {
             if let category = try await categoryRepository.findOrCreate(name: name) {
                 categoryIdsByName[name] = category.id
             }
@@ -144,105 +159,78 @@ class ImportBackupUseCase {
         var importedCount = 0
         var updatedCount = 0
 
-        for row in transactionRows {
-            guard let dateString = row["date"], let createdAt = Self.dateTimeFormatter.date(from: dateString),
-                  let amountString = row["amount"], let signedAmount = Decimal(string: amountString)
-            else { continue }
-
-            // Android writes income as a negative amount; this app stores a
-            // magnitude plus `isIncome`.
-            let isIncome = signedAmount < 0
-            let amount = abs(signedAmount)
-            let isAdjustment = row["is_adjustment"] == "1"
-            let pocketExternalId = Self.nonEmpty(row["pocket_id"])
-            // Android keeps a non-positive row only when it is an adjustment or
-            // a pocket contribution. A signed amount always counts, so nothing
-            // with money attached can be dropped here.
-            guard amount > 0 || isAdjustment || pocketExternalId != nil else { continue }
-
-            let externalPeriodId = (row["period_id"]?.isEmpty == false) ? row["period_id"]! : "0"
+        for row in parsed.rows {
             let localPeriodId: UUID
-            if let cached = periodIdCache[externalPeriodId] {
+            if let cached = periodIdCache[row.externalPeriodId] {
                 localPeriodId = cached
             } else {
                 localPeriodId = try await resolvedPeriodId(
-                    forExternalId: externalPeriodId,
+                    forExternalId: row.externalPeriodId,
                     fallback: {
                         PeriodKey(
                             id: UUID(),
-                            startDate: createdAt,
-                            endDate: createdAt,
+                            startDate: row.createdAt,
+                            endDate: row.createdAt,
                             mappingNode: .activeBucket,
                             totalBudget: 0,
                             currency: Self.nonEmpty(metaFields?["currency_code"]) ?? "USD",
                             remainingStrategy: .SPLIT_EQUALLY,
                             periodType: .monthly,
                             daysInPeriod: 30,
-                            externalId: externalPeriodId
+                            externalId: row.externalPeriodId
                         )
                     },
                     createdCount: &createdPeriods
                 )
-                periodIdCache[externalPeriodId] = localPeriodId
+                periodIdCache[row.externalPeriodId] = localPeriodId
             }
 
-            let externalTransactionId = (row["id"]?.isEmpty == false) ? row["id"]! : UUID().uuidString
-            // Android renamed this column to "category"; older iOS exports
-            // still say "comment".
-            let categoryName = Self.nonEmpty(row["category"]) ?? Self.nonEmpty(row["comment"])
-            let extraNote = Self.nonEmpty(row["extra_note"])
-            let isRecurrent = row["is_recurrent"] == "1"
-            let frequency = isRecurrent ? row["frequency"].flatMap(RecurrentFrequency.init(rawValue:)) : nil
-            let recurrentEndDate = row["end_date"].flatMap { $0.isEmpty ? nil : Self.dateFormatter.date(from: $0) } ?? nil
-            let subscriptionDay = row["sub_day"].flatMap { Int($0) }
-            let isCreditCardCharge = row["is_credit"] == "1"
-            let isCreditCardPaid = row["is_credit_paid"] == "1"
+            let resolvedCategoryId = row.categoryName.flatMap { categoryIdsByName[$0] }
 
-            if let existing = try await transactionRepository.getTransaction(byClientGeneratedId: externalTransactionId) {
-                let updated = Transaction(
+            if let existing = try await transactionRepository
+                .getTransaction(byClientGeneratedId: row.externalTransactionId) {
+                try await transactionRepository.save(transaction: Transaction(
                     id: existing.id,
-                    amount: amount,
-                    createdAt: createdAt,
+                    amount: row.amount,
+                    createdAt: row.createdAt,
                     clientGeneratedId: existing.clientGeneratedId,
                     periodId: localPeriodId,
-                    recurrentFrequency: frequency,
-                    recurrentEndDate: recurrentEndDate,
-                    subscriptionDay: subscriptionDay,
-                    categoryId: categoryName.flatMap { categoryIdsByName[$0] } ?? existing.categoryId,
-                    categoryName: categoryName,
-                    // The file now carries the sign, so it is the authority on
+                    recurrentFrequency: row.frequency,
+                    recurrentEndDate: row.recurrentEndDate,
+                    subscriptionDay: row.subscriptionDay,
+                    categoryId: resolvedCategoryId ?? existing.categoryId,
+                    categoryName: row.categoryName,
+                    // The file carries the sign, so it is the authority on
                     // whether this was income — not whatever is stored locally.
-                    isIncome: isIncome,
-                    isCreditCardCharge: isCreditCardCharge,
-                    isCreditCardPaid: isCreditCardPaid,
-                    extraNote: extraNote,
-                    isAdjustment: isAdjustment,
-                    pocketExternalId: pocketExternalId
-                )
-                try await transactionRepository.save(transaction: updated)
+                    isIncome: row.isIncome,
+                    isCreditCardCharge: row.isCreditCardCharge,
+                    isCreditCardPaid: row.isCreditCardPaid,
+                    extraNote: row.extraNote,
+                    isAdjustment: row.isAdjustment,
+                    pocketExternalId: row.pocketExternalId
+                ))
                 updatedCount += 1
             } else {
-                let created = Transaction(
+                try await transactionRepository.save(transaction: Transaction(
                     id: UUID(),
-                    amount: amount,
-                    createdAt: createdAt,
-                    clientGeneratedId: externalTransactionId,
+                    amount: row.amount,
+                    createdAt: row.createdAt,
+                    clientGeneratedId: row.externalTransactionId,
                     periodId: localPeriodId,
-                    recurrentFrequency: frequency,
-                    recurrentEndDate: recurrentEndDate,
-                    subscriptionDay: subscriptionDay,
+                    recurrentFrequency: row.frequency,
+                    recurrentEndDate: row.recurrentEndDate,
+                    subscriptionDay: row.subscriptionDay,
                     // No category row means an uncategorized row, which has no
-                    // category to point at — the id is then just a placeholder.
-                    categoryId: categoryName.flatMap { categoryIdsByName[$0] } ?? UUID(),
-                    categoryName: categoryName,
-                    isIncome: isIncome,
-                    isCreditCardCharge: isCreditCardCharge,
-                    isCreditCardPaid: isCreditCardPaid,
-                    extraNote: extraNote,
-                    isAdjustment: isAdjustment,
-                    pocketExternalId: pocketExternalId
-                )
-                try await transactionRepository.save(transaction: created)
+                    // category to point at — the id is then a placeholder.
+                    categoryId: resolvedCategoryId ?? UUID(),
+                    categoryName: row.categoryName,
+                    isIncome: row.isIncome,
+                    isCreditCardCharge: row.isCreditCardCharge,
+                    isCreditCardPaid: row.isCreditCardPaid,
+                    extraNote: row.extraNote,
+                    isAdjustment: row.isAdjustment,
+                    pocketExternalId: row.pocketExternalId
+                ))
                 importedCount += 1
             }
         }
@@ -253,8 +241,149 @@ class ImportBackupUseCase {
             createdPeriods: createdPeriods,
             creditCardCutoffDay: creditCardCutoffDay,
             dailyBudgetMode: dailyBudgetMode,
-            importedSavingsPockets: pockets.count,
-            importedRecurrentOccurrences: occurrences.count
+            importedSavingsPockets: parsed.pockets.count,
+            importedRecurrentOccurrences: parsed.occurrences.count
+        )
+    }
+
+    // MARK: - Reading the file
+
+    /// A row that survived validation, decoded once so the write pass doesn't
+    /// have to read the strings again.
+    private struct ParsedTransactionRow {
+        let createdAt: Date
+        let amount: Decimal
+        let isIncome: Bool
+        let isAdjustment: Bool
+        let pocketExternalId: String?
+        let externalPeriodId: String
+        let externalTransactionId: String
+        let categoryName: String?
+        let extraNote: String?
+        let frequency: RecurrentFrequency?
+        let recurrentEndDate: Date?
+        let subscriptionDay: Int?
+        let isCreditCardCharge: Bool
+        let isCreditCardPaid: Bool
+
+        /// What will actually be stored as recurring — a declared frequency
+        /// this app doesn't know comes in as a plain expense.
+        var isRecurrent: Bool { frequency != nil }
+    }
+
+    private struct ParsedBackup {
+        let metaFields: [String: String]?
+        /// Past periods, keyed by their external (Android) id. Each carries
+        /// the budget total and date range nothing else in the file records.
+        let archivedRows: [String: [String: String]]
+        let pockets: [SavingsPocket]
+        let occurrences: [RecurrentOccurrence]
+        let rows: [ParsedTransactionRow]
+        /// Transaction rows the file carries that can't be read.
+        let discardedRows: Int
+    }
+
+    /// Reads and validates, and writes nothing — which is what lets the same
+    /// pass serve both the preview and the import.
+    private func parse(csv: String) throws -> ParsedBackup {
+        var lines = csv
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .split(separator: "\n", omittingEmptySubsequences: true)
+            .map(String.init)
+
+        guard !lines.isEmpty else { throw ImportBackupError.emptyFile }
+
+        let header = parseCSVLine(lines.removeFirst())
+        guard header.contains("date"), header.contains("amount") else {
+            throw ImportBackupError.missingHeader
+        }
+        let columnIndex = Dictionary(uniqueKeysWithValues: header.enumerated().map { ($1, $0) })
+
+        var metaFields: [String: String]?
+        var archivedRows: [String: [String: String]] = [:]
+        var pockets: [SavingsPocket] = []
+        var occurrences: [RecurrentOccurrence] = []
+        var rows: [ParsedTransactionRow] = []
+        var discarded = 0
+
+        for line in lines {
+            let fields = parseCSVLine(line)
+            var row: [String: String] = [:]
+            for (name, index) in columnIndex where index < fields.count {
+                row[name] = fields[index]
+            }
+
+            switch row["date"] {
+            case "__META__":
+                metaFields = row
+            case "__ARCHIVED__":
+                if let externalId = Self.nonEmpty(row["period_id"]) {
+                    archivedRows[externalId] = row
+                }
+            case "__POCKET__":
+                if let pocket = Self.pocket(from: row) {
+                    pockets.append(pocket)
+                }
+            case "__PAID_OCCURRENCE__":
+                if let occurrence = Self.recurrentOccurrence(from: row) {
+                    occurrences.append(occurrence)
+                }
+            default:
+                if let parsed = Self.transactionRow(from: row) {
+                    rows.append(parsed)
+                } else {
+                    discarded += 1
+                }
+            }
+        }
+
+        return ParsedBackup(
+            metaFields: metaFields,
+            archivedRows: archivedRows,
+            pockets: pockets,
+            occurrences: occurrences,
+            rows: rows,
+            discardedRows: discarded
+        )
+    }
+
+    /// Nil for a row that can't be read as a transaction, which the preview
+    /// counts as discarded.
+    private static func transactionRow(from row: [String: String]) -> ParsedTransactionRow? {
+        guard let dateString = row["date"], let createdAt = dateTimeFormatter.date(from: dateString),
+              let amountString = row["amount"], let signedAmount = Decimal(string: amountString)
+        else { return nil }
+
+        // Android writes income as a negative amount; this app stores a
+        // magnitude plus `isIncome`.
+        let isAdjustment = row["is_adjustment"] == "1"
+        let pocketExternalId = nonEmpty(row["pocket_id"])
+        let amount = abs(signedAmount)
+
+        // Android keeps a non-positive row only when it is an adjustment or a
+        // pocket contribution. A signed amount always counts, so nothing with
+        // money attached can be dropped here.
+        guard amount > 0 || isAdjustment || pocketExternalId != nil else { return nil }
+
+        let isRecurrent = row["is_recurrent"] == "1"
+
+        return ParsedTransactionRow(
+            createdAt: createdAt,
+            amount: amount,
+            isIncome: signedAmount < 0,
+            isAdjustment: isAdjustment,
+            pocketExternalId: pocketExternalId,
+            externalPeriodId: nonEmpty(row["period_id"]) ?? "0",
+            externalTransactionId: nonEmpty(row["id"]) ?? UUID().uuidString,
+            // Android renamed this column to "category"; older iOS exports
+            // still say "comment".
+            categoryName: nonEmpty(row["category"]) ?? nonEmpty(row["comment"]),
+            extraNote: nonEmpty(row["extra_note"]),
+            frequency: isRecurrent ? row["frequency"].flatMap(RecurrentFrequency.init(rawValue:)) : nil,
+            recurrentEndDate: nonEmpty(row["end_date"]).flatMap { dateFormatter.date(from: $0) },
+            subscriptionDay: row["sub_day"].flatMap { Int($0) },
+            isCreditCardCharge: row["is_credit"] == "1",
+            isCreditCardPaid: row["is_credit_paid"] == "1"
         )
     }
 

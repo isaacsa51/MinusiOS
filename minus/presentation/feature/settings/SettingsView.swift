@@ -245,6 +245,14 @@ struct SettingsView: View {
                 goalAmountText = "\(existing)"
             }
         }
+        .sheet(item: Binding(
+            get: { viewModel?.pendingImport },
+            set: { if $0 == nil { viewModel?.cancelImport() } }
+        )) { pending in
+            if let viewModel {
+                ImportPreviewSheet(preview: pending.preview, viewModel: viewModel)
+            }
+        }
         .sheet(isPresented: Binding(
             get: { viewModel?.exportedFileURL != nil },
             set: { isPresented in if !isPresented { viewModel?.exportedFileURL = nil } }
@@ -259,7 +267,7 @@ struct SettingsView: View {
             onCompletion: { result in
                 switch result {
                 case .success(let url):
-                    Task { await viewModel?.importCSV(from: url) }
+                    Task { await viewModel?.prepareImport(from: url) }
                 case .failure(let error):
                     viewModel?.errorMessage = error.localizedDescription
                 }
@@ -304,4 +312,120 @@ struct SettingsView: View {
             .environment(ThemeManager())
     }
 
+}
+
+/// What a backup file holds, shown before any of it is applied.
+private struct ImportPreviewSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let preview: ImportBackupPreview
+    let viewModel: SettingsViewModel
+
+    private var currencySymbol: String {
+        Currency.find(byCode: preview.currencyCode)?.symbol ?? "$"
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if preview.replacesActiveBudget {
+                    Section {
+                        Label(
+                            "This file carries a budget of its own. Importing it replaces the one you're using now.",
+                            systemImage: "exclamationmark.triangle"
+                        )
+                        .font(.footnote)
+                        .foregroundStyle(Color.minus.expensePill)
+                    }
+                }
+
+                Section("The budget in this file") {
+                    if let total = preview.budgetTotal {
+                        row("Total", amountText(total))
+                    }
+                    row("Currency", preview.currencyCode)
+                    if let start = preview.periodStart {
+                        row("Starts", Self.dateFormatter.string(from: start))
+                    }
+                    if let end = preview.periodEnd {
+                        row("Ends", Self.dateFormatter.string(from: end))
+                    } else if preview.replacesActiveBudget {
+                        // An open budget writes no end date at all.
+                        row("Ends", String(localized: "No end date"))
+                    }
+                }
+
+                Section("What comes in") {
+                    row("Transactions this period", "\(preview.currentPeriodTransactions)")
+                    row("Transactions in total", "\(preview.totalTransactions)")
+                    row("Recurring payments", "\(preview.recurringPayments)")
+                    row("Completed periods", "\(preview.completedPeriods)")
+                    if preview.savingsPockets > 0 {
+                        row("Savings pockets", "\(preview.savingsPockets)")
+                    }
+                    if preview.resolvedOccurrences > 0 {
+                        row("Resolved charges", "\(preview.resolvedOccurrences)")
+                    }
+                }
+
+                if preview.discardedRows > 0 {
+                    Section {
+                        Label(
+                            preview.discardedRows == 1
+                                ? String(localized: "1 row can't be read and would be left out.")
+                                : String(localized: "\(preview.discardedRows) rows can't be read and would be left out."),
+                            systemImage: "xmark.octagon"
+                        )
+                        .font(.footnote)
+                        .foregroundStyle(Color.minus.destructive)
+
+                        if preview.isBlocked {
+                            Text("Since this file would also replace your current budget, it won't be imported — you'd be trading what you have for an incomplete copy.")
+                                .font(.footnote)
+                                .foregroundStyle(Color.minus.textSecondary)
+                        }
+                    }
+                }
+
+                Section {
+                    Button("Import") {
+                        Task {
+                            await viewModel.confirmImport()
+                            dismiss()
+                        }
+                    }
+                    .disabled(preview.isBlocked || preview.isEmpty)
+
+                    Button("Cancel", role: .cancel) {
+                        viewModel.cancelImport()
+                        dismiss()
+                    }
+                }
+            }
+            .navigationTitle("Review this backup")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    private func row(_ label: LocalizedStringKey, _ value: String) -> some View {
+        HStack {
+            Text(label)
+            Spacer()
+            Text(value)
+                .foregroundStyle(Color.minus.textSecondary)
+        }
+    }
+
+    private func amountText(_ value: Decimal) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.minimumFractionDigits = 0
+        formatter.maximumFractionDigits = 2
+        return "\(currencySymbol)\(formatter.string(from: value as NSDecimalNumber) ?? "0")"
+    }
+
+    private static let dateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .medium
+        return f
+    }()
 }

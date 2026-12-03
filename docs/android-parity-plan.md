@@ -580,8 +580,12 @@ antes de abrir la pantalla; el subconjunto mínimo razonable es esquema de color
   `MinusWidgetControl.swift` y `MinusWidgetLiveActivity.swift` siguen siendo las
   plantillas de Xcode registradas en el bundle: hay que implementarlas o
   sacarlas antes de presumir una galería.
-- **Preview de import de CSV** (`CsvImportPreviewDialog`) — muestra qué va a
-  entrar antes de confirmar: transacciones del periodo actual, total del
+- **Preview de import de CSV** ✅ (2026-12-03). `ImportBackupUseCase` se partió
+  en `parse` (lee y valida, no escribe), `preview` (resume) y `execute`
+  (parsea y escribe), compartiendo el mismo parseo para que el preview no
+  pueda mentir. La validación por fila salió a `transactionRow(from:)`: antes
+  las filas ilegibles se saltaban con un `continue` silencioso y nadie las
+  contaba. `isBlocked` reproduce la regla de Android. Mostraba: transacciones del periodo actual, total del
   presupuesto, moneda, rango, periodos cerrados, recurrentes y filas
   descartadas; bloquea si va a reemplazar todo y hay descartes. Encaja directo
   con lo que ya devuelve `ImportBackupResult`.

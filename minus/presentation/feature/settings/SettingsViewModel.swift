@@ -15,6 +15,17 @@ class SettingsViewModel {
     var isImporting = false
     var importResultMessage: String?
 
+    /// A file that has been read and summarized but not applied. Importing
+    /// replaces the active budget, so nothing is written until the user has
+    /// seen what they're trading.
+    var pendingImport: PendingImport?
+
+    struct PendingImport: Identifiable {
+        let id = UUID()
+        let csv: String
+        let preview: ImportBackupPreview
+    }
+
     private let exportBackupUseCase: ExportBackupUseCase
     private let importBackupUseCase: ImportBackupUseCase
     private let splitModePreferenceRepository: SplitModePreferenceRepository
@@ -88,7 +99,8 @@ class SettingsViewModel {
         isExporting = false
     }
 
-    func importCSV(from url: URL) async {
+    /// Reads the file and summarizes it. Writes nothing.
+    func prepareImport(from url: URL) async {
         isImporting = true
         errorMessage = nil
         importResultMessage = nil
@@ -98,7 +110,29 @@ class SettingsViewModel {
 
         do {
             let csv = try String(contentsOf: url, encoding: .utf8)
-            let result = try await importBackupUseCase.execute(csv: csv)
+            pendingImport = PendingImport(
+                csv: csv, preview: try importBackupUseCase.preview(csv: csv)
+            )
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        isImporting = false
+    }
+
+    func cancelImport() {
+        pendingImport = nil
+    }
+
+    /// Applies the file the user has just been shown.
+    func confirmImport() async {
+        guard let pending = pendingImport else { return }
+        pendingImport = nil
+        isImporting = true
+        errorMessage = nil
+        importResultMessage = nil
+
+        do {
+            let result = try await importBackupUseCase.execute(csv: pending.csv)
 
             if let cutoffDay = result.creditCardCutoffDay {
                 creditCardPreferenceRepository.setCutoffDay(cutoffDay)
