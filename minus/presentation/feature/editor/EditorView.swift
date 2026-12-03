@@ -193,6 +193,16 @@ struct EditorView: View {
                                     .accessibilityLabel("Analytics")
 
                                     Button(action: {
+                                        router.navigate(to: .subscriptions)
+                                    }) {
+                                        Image(systemName: "repeat")
+                                            .font(.system(size: 20, weight: .semibold))
+                                            .foregroundStyle(Color.minus.textPrimary)
+                                            .frame(width: 44, height: 44)
+                                    }
+                                    .accessibilityLabel("Subscriptions")
+
+                                    Button(action: {
                                         router.navigate(to: .settings)
                                     }) {
                                         Image(systemName: "gearshape")
@@ -270,6 +280,7 @@ struct EditorView: View {
                 budgetVM = BudgetPeriodViewModel(
                     periodRepo: dependencies.periodRepository,
                     transactionRepo: dependencies.transactionRepository,
+                    occurrenceRepo: dependencies.recurrentOccurrenceRepository,
                     splitModePreferenceRepo: dependencies.splitModePreferenceRepository,
                     reservedChargesPreferenceRepo: dependencies.reservedChargesPreferenceRepository
                 )

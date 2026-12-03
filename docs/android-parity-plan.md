@@ -161,12 +161,35 @@ hasEnded(hoy)         = (period != OPEN || isArchived) && hoy > fin
 
 ---
 
-## Fase 1 — Subscriptions
+## Fase 1 — Subscriptions ✅
 
-La pantalla más grande que falta (14 archivos en Android) y la de mejor
-relación valor/esfuerzo: **iOS ya guarda todos los datos que necesita**
-(`recurrentFrequency`, `subscriptionDay`, `recurrentEndDate`, cargos
-reservados), solo no tiene dónde mostrarlos.
+Implementada el 2026-12-03. Era la de mejor relación valor/esfuerzo: iOS ya
+guardaba todos los datos que necesitaba, solo no tenía dónde mostrarlos.
+
+**Cómo quedó, y en qué se apartó de Android:**
+
+- Nada de la aritmética de fechas se portó. `RecurrenceSchedule` ya la tenía,
+  con el mismo recorte del día 31 a meses cortos, así que
+  `RecurringExpenseCalculator` solo aporta el equivalente mensual, el estado de
+  cada ocurrencia y el filtro de vigencia. Una sola implementación de fechas, no
+  dos que puedan divergir.
+- No se clonó el calendario semanal: la pantalla lista los días del periodo con
+  punto de estado. Mismo dato, y `chargesByDay` ya está calculado si algún día
+  se quiere la cuadrícula.
+- `ONCE` cuenta 0 en el equivalente mensual: un cargo único no es un
+  compromiso que se repita.
+- Los recordatorios de iOS son one-shot y solo cubrían el próximo vencimiento,
+  así que nada los movía al ciclo siguiente. Resolver una ocurrencia ahora los
+  reprograma desde el día siguiente al cargo resuelto.
+- **Cargo duplicado, arreglado de paso:** `CalculateReservedChargesUseCase`
+  proyectaba los vencimientos sin poder saber cuáles ya estaban registrados.
+  Ahora descuenta las ocurrencias resueltas — pagar asienta un gasto real, y
+  reservarlo además restaba el mismo dinero dos veces. La ventana sigue
+  abriéndose mañana, porque un cargo pagado desde el numpad no deja registro.
+
+**Sin verificar visualmente:** la pantalla no se ha visto en ejecución; el
+simulador sigue bloqueado en esta máquina. El dominio sí está cubierto por
+tests.
 
 `presentation/ui/subscriptions/` · `domain/calculator/RecurringExpenseCalculator.kt`
 
@@ -256,10 +279,13 @@ PAID/SKIPPED vienen del sidecar).
 
 ---
 
-## Fase 2 — Marcar ocurrencia pagada / omitida
+## Fase 2 — Marcar ocurrencia pagada / omitida ✅
 
-No es una pantalla propia: son acciones dentro de Subscriptions y del historial,
-pero tienen lógica que conviene aislar.
+Implementada el 2026-12-03 junto con la fase 1, en
+`ResolveRecurrentOccurrenceUseCase`. Pagar registra la ocurrencia y asienta un
+gasto **único** desde la plantilla (copiar la recurrencia duplicaría el cargo
+cada ciclo); omitir solo registra. Ambas resuelven contra la plantilla vía
+`sourceTransactionId`, nunca contra la copia.
 
 `presentation/ui/budget/BudgetTransactionHandler.kt:308`
 
@@ -584,8 +610,8 @@ de normalización de montos no se pierde.
 
 ```
 Fase 0           cimientos, 0.6 incluida            ← hecho
-Fase 1 + 2       Subscriptions y marcar pagado      ← siguiente; mayor valor, dato ya existe
-Fase 0.4 + 3     filtrar ajustes y bolsillos        ← van juntas o los números mienten
+Fase 1 + 2       Subscriptions y marcar pagado      ← hecho
+Fase 3           bolsillos de ahorro                ← siguiente (0.4 ya está hecha)
 Fase 0.3 + 4 + 5 categorías: límites, split, ranking
 Fase 6           onboarding y tutoriales
 Fase 7           pantallas de soporte

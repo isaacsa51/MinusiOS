@@ -228,6 +228,11 @@ extension BudgetPeriod {
         }
     }
 }
+private class PreviewRecurrentOccurrenceRepository: RecurrentOccurrenceRepository {
+    func getRecurrentOccurrences() async throws -> [RecurrentOccurrence] { [] }
+    func save(recurrentOccurrences: [RecurrentOccurrence]) async throws {}
+}
+
 private class PreviewPeriodRepository: PeriodRepository {
     func save(period: PeriodKey) async throws {}
     func getPeriod(id: UUID) async throws -> PeriodKey? { nil }
@@ -266,6 +271,7 @@ private class PreviewTransactionRepository: TransactionRepository {
             let vm = BudgetPeriodViewModel(
                 periodRepo: PreviewPeriodRepository(),
                 transactionRepo: PreviewTransactionRepository(),
+                occurrenceRepo: PreviewRecurrentOccurrenceRepository(),
                 splitModePreferenceRepo: UserDefaultsSplitModePreferenceRepository(),
                 reservedChargesPreferenceRepo: UserDefaultsReservedChargesPreferenceRepository()
             )

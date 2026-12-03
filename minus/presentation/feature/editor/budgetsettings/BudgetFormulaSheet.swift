@@ -196,6 +196,7 @@ struct BudgetFormulaSheet: View {
             let vm = BudgetPeriodViewModel(
                 periodRepo: dependencies.periodRepository,
                 transactionRepo: dependencies.transactionRepository,
+                occurrenceRepo: dependencies.recurrentOccurrenceRepository,
                 splitModePreferenceRepo: dependencies.splitModePreferenceRepository,
                 reservedChargesPreferenceRepo: dependencies.reservedChargesPreferenceRepository
             )

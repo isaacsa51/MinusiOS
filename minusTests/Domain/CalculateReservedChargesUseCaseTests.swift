@@ -63,7 +63,10 @@ struct CalculateReservedChargesUseCaseTests {
         for transaction in transactions {
             try await repository.save(transaction: transaction)
         }
-        return CalculateReservedChargesUseCase(transactionRepository: repository)
+        return CalculateReservedChargesUseCase(
+            transactionRepository: repository,
+            occurrenceRepository: InMemoryRecurrentOccurrenceRepository()
+        )
     }
 
     // MARK: -
@@ -228,5 +231,89 @@ struct CalculateReservedChargesUseCaseTests {
 
         #expect(breakdown.charges.first?.name.isEmpty == false)
         #expect(breakdown.charges.first?.name != "   ")
+    }
+
+    // MARK: - Already dealt with
+
+    @Test func doesNotReserveAnOccurrenceAlreadyPaid() async throws {
+        let period = makePeriod()
+        let occurrences = InMemoryRecurrentOccurrenceRepository()
+        let transactions = InMemoryTransactionRepository()
+
+        let weekly = Transaction(
+            id: UUID(), amount: 200, createdAt: date(2026, 10, 1),
+            clientGeneratedId: "gym", periodId: period.id,
+            recurrentFrequency: .WEEKLY,
+            categoryId: UUID(), categoryName: "gym"
+        )
+        try await transactions.save(transaction: weekly)
+
+        let useCase = CalculateReservedChargesUseCase(
+            transactionRepository: transactions, occurrenceRepository: occurrences
+        )
+        let today = date(2026, 10, 10)
+
+        // 15, 22 and 29 October are still ahead on the 10th.
+        let before = try await useCase.execute(period: period, referenceDate: today)
+        #expect(before.total == 600)
+
+        try await occurrences.resolve(
+            transactionExternalId: "gym", occurrenceDate: date(2026, 10, 15), as: .PAID
+        )
+
+        // Paying it books a real transaction, so holding the same money back
+        // as well would deduct it twice.
+        let after = try await useCase.execute(period: period, referenceDate: today)
+        #expect(after.total == 400)
+        #expect(after.charges.first?.occurrences == [date(2026, 10, 22), date(2026, 10, 29)])
+    }
+
+    @Test func doesNotReserveAnOccurrenceDeliberatelySkipped() async throws {
+        let period = makePeriod()
+        let occurrences = InMemoryRecurrentOccurrenceRepository()
+        let transactions = InMemoryTransactionRepository()
+
+        try await transactions.save(transaction: Transaction(
+            id: UUID(), amount: 200, createdAt: date(2026, 10, 1),
+            clientGeneratedId: "gym", periodId: period.id,
+            recurrentFrequency: .WEEKLY,
+            categoryId: UUID(), categoryName: "gym"
+        ))
+        try await occurrences.resolve(
+            transactionExternalId: "gym", occurrenceDate: date(2026, 10, 22), as: .SKIPPED
+        )
+
+        let reserved = try await CalculateReservedChargesUseCase(
+            transactionRepository: transactions, occurrenceRepository: occurrences
+        ).execute(period: period, referenceDate: date(2026, 10, 10))
+
+        // Skipped money is never going out, so reserving it would hold back
+        // what the user already decided to keep.
+        #expect(reserved.total == 400)
+    }
+
+    @Test func dropsAChargeWhoseEveryRemainingOccurrenceIsResolved() async throws {
+        let period = makePeriod()
+        let occurrences = InMemoryRecurrentOccurrenceRepository()
+        let transactions = InMemoryTransactionRepository()
+
+        try await transactions.save(transaction: Transaction(
+            id: UUID(), amount: 350, createdAt: date(2026, 10, 20),
+            clientGeneratedId: "netflix", periodId: period.id,
+            recurrentFrequency: .MONTHLY, subscriptionDay: 20,
+            categoryId: UUID(), categoryName: "Netflix"
+        ))
+        try await occurrences.resolve(
+            transactionExternalId: "netflix", occurrenceDate: date(2026, 10, 20), as: .PAID
+        )
+
+        let reserved = try await CalculateReservedChargesUseCase(
+            transactionRepository: transactions, occurrenceRepository: occurrences
+        ).execute(period: period, referenceDate: date(2026, 10, 10))
+
+        // Nothing left to hold back means the charge leaves the list entirely,
+        // rather than sitting there at zero.
+        #expect(reserved.charges.isEmpty)
+        #expect(reserved.total == 0)
     }
 }

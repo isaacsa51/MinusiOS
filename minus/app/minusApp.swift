@@ -79,6 +79,8 @@ struct minusApp: App {
                                 HistoryScreen()
                             case .analytics(let periodId):
                                 AnalyticsView(periodId: periodId)
+                            case .subscriptions:
+                                SubscriptionsScreen()
                             case .pastPeriods:
                                 PastPeriodsView()
                             }

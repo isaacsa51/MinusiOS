@@ -73,13 +73,17 @@ class BudgetPeriodViewModel {
     init(
         periodRepo: PeriodRepository,
         transactionRepo: TransactionRepository,
+        occurrenceRepo: RecurrentOccurrenceRepository,
         splitModePreferenceRepo: SplitModePreferenceRepository,
         reservedChargesPreferenceRepo: ReservedChargesPreferenceRepository
     ) {
         self.getCurrentPeriodUseCase = GetCurrentPeriodIdIUseCase(repository: periodRepo)
         self.createBudgetPeriodUseCase = CreateBudgetPeriodUseCase(repository: periodRepo, transactionRepository: transactionRepo)
         self.finishPeriodEarlyUseCase = FinishPeriodEarlyUseCase(repository: periodRepo)
-        self.calculateReservedChargesUseCase = CalculateReservedChargesUseCase(transactionRepository: transactionRepo)
+        self.calculateReservedChargesUseCase = CalculateReservedChargesUseCase(
+            transactionRepository: transactionRepo,
+            occurrenceRepository: occurrenceRepo
+        )
         self.periodRepository = periodRepo
         self.transactionRepository = transactionRepo
         self.splitModePreferenceRepository = splitModePreferenceRepo

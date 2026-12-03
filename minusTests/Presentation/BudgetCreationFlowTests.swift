@@ -16,6 +16,7 @@ struct BudgetCreationFlowTests {
         BudgetPeriodViewModel(
             periodRepo: periodRepo,
             transactionRepo: txRepo,
+            occurrenceRepo: InMemoryRecurrentOccurrenceRepository(),
             splitModePreferenceRepo: UserDefaultsSplitModePreferenceRepository(
                 defaults: UserDefaults(suiteName: UUID().uuidString)!
             ),

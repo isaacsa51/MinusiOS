@@ -19,7 +19,11 @@ class RecurringNotificationService {
         frequency: RecurrentFrequency,
         startDate: Date,
         endDate: Date?,
-        subscriptionDay: Int?
+        subscriptionDay: Int?,
+        /// Where to start looking for the next due date. Resolving an
+        /// occurrence passes the day after it, so the reminders roll onto the
+        /// following cycle instead of firing again for the one just dealt with.
+        referenceDate: Date = Date()
     ) {
         cancel(transactionId: transactionId)
 
@@ -27,7 +31,8 @@ class RecurringNotificationService {
             frequency: frequency,
             startDate: startDate,
             endDate: endDate,
-            subscriptionDay: subscriptionDay
+            subscriptionDay: subscriptionDay,
+            referenceDate: referenceDate
         ) else { return }
 
         let calendar = Calendar.current

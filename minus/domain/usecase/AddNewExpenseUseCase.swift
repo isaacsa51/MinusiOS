@@ -37,7 +37,10 @@ class AddNewExpenseUseCase {
         recurrentFrequency: RecurrentFrequency? = nil,
         recurrentEndDate: Date? = nil,
         subscriptionDay: Int? = nil,
-        extraNote: String? = nil
+        extraNote: String? = nil,
+        /// Set when this row is a recurring charge being booked for a given
+        /// occurrence, so it points back at the template it came from.
+        sourceTransactionId: UUID? = nil
     ) async throws {
         guard amount > 0 else {
             throw TransactionError.invalidAmount
@@ -75,7 +78,8 @@ class AddNewExpenseUseCase {
             isIncome: isIncome,
             isCreditCardCharge: isCreditCardCharge,
             extraNote: Self.normalized(extraNote),
-            isAdjustment: isAdjustment
+            isAdjustment: isAdjustment,
+            sourceTransactionId: sourceTransactionId
         )
         
         try await repository.save(transaction: transaction)

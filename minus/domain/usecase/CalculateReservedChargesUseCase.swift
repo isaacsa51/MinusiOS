@@ -27,16 +27,25 @@ struct ReservedChargesBreakdown {
 /// Sums every recurring charge due later in the active period, so the budget can
 /// set them aside from day one instead of deducting each one on its due date.
 ///
-/// Occurrences are projected rather than stored, so there's no way to tell a
-/// charge that's already been recorded from one that hasn't. The window
-/// therefore opens *tomorrow*: anything due today is still spendable out of
-/// today's budget, and reserving it would deduct it a second time the moment
-/// the user records it.
+/// Two things keep a charge from being counted twice:
+///
+/// - An occurrence the user has already resolved — paid from the subscriptions
+///   screen, or deliberately skipped — is dropped. Paying it books a real
+///   transaction, so reserving it as well would deduct the same money twice.
+/// - The window still opens *tomorrow*. A charge paid the ordinary way, from
+///   the numpad, leaves no occurrence record behind, so anything due today
+///   stays spendable out of today's budget instead of being reserved the
+///   moment it is recorded.
 class CalculateReservedChargesUseCase {
     private let transactionRepository: TransactionRepository
+    private let occurrenceRepository: RecurrentOccurrenceRepository
 
-    init(transactionRepository: TransactionRepository) {
+    init(
+        transactionRepository: TransactionRepository,
+        occurrenceRepository: RecurrentOccurrenceRepository
+    ) {
         self.transactionRepository = transactionRepository
+        self.occurrenceRepository = occurrenceRepository
     }
 
     func execute(
@@ -54,10 +63,13 @@ class CalculateReservedChargesUseCase {
         let templates = try await transactionRepository.getAllTransactions()
             .filter { !$0.isDeleted && !$0.isIncome && $0.recurrentFrequency != nil }
 
+        let resolved = try await resolvedDays(calendar: calendar)
+
         var charges: [ReservedCharge] = []
         for template in templates {
             guard let frequency = template.recurrentFrequency else { continue }
 
+            let alreadyDealtWith = resolved[template.clientGeneratedId] ?? []
             let occurrences = RecurrenceSchedule.occurrences(
                 frequency: frequency,
                 anchor: template.createdAt,
@@ -67,6 +79,8 @@ class CalculateReservedChargesUseCase {
                 through: windowEnd,
                 calendar: calendar
             )
+            .filter { !alreadyDealtWith.contains($0) }
+
             guard !occurrences.isEmpty else { continue }
 
             charges.append(
@@ -90,6 +104,18 @@ class CalculateReservedChargesUseCase {
             charges: charges,
             total: charges.reduce(Decimal.zero) { $0 + $1.amount }
         )
+    }
+
+    /// Occurrence dates already paid or skipped, by the charge they belong to.
+    /// Skipped counts as dealt with too: the user decided that money isn't
+    /// going out, so holding it back would be wrong either way.
+    private func resolvedDays(calendar: Calendar) async throws -> [String: Set<Date>] {
+        var resolved: [String: Set<Date>] = [:]
+        for occurrence in try await occurrenceRepository.getRecurrentOccurrences() {
+            resolved[occurrence.transactionExternalId, default: []]
+                .insert(calendar.startOfDay(for: occurrence.occurrenceDate))
+        }
+        return resolved
     }
 
     private static func displayName(for transaction: Transaction) -> String {
