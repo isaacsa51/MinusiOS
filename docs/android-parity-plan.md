@@ -16,9 +16,9 @@ Nada de esto es una pantalla, pero varias pantallas dependen de ello. Si se hace
 después, se rehace trabajo.
 
 **Estado:** 0.1 a 0.5 implementadas y verificadas (148 tests en 18 suites).
-Esquema SwiftData en 1.3.0, aditivo. Queda **0.6** (periodo `OPEN`), que se
-marcó opcional. Decisiones que se tomaron al implementar, por si se revisan
-después:
+Esquema SwiftData en 1.3.0, aditivo. Queda **0.6** (periodo `OPEN`), con la
+spec ya confirmada más abajo. Decisiones que se tomaron al implementar, por si
+se revisan después:
 
 - `DAILY` **se queda** en el enum de frecuencia pero fuera del picker. Quitarlo
   rompería filas escritas por builds anteriores; dejarlo visible daría de alta
@@ -100,9 +100,41 @@ ocurrencia es `(transactionExternalId, día)` ignorando el status, igual que
 Android, así que el modelo sirvió tal cual; se añadió un `resolve(…)` con
 implementación por defecto, que es la llamada que usarán las fases 1-2.
 
-### 0.6 Periodo `OPEN` (opcional, pero toca el CSV) — pendiente
+### 0.6 Periodo `OPEN` — pendiente, spec confirmada
 
-Android tiene un quinto tipo de periodo sin fecha de fin:
+Android tiene un quinto tipo de periodo sin fecha de fin. Un CSV con
+`budget_period=OPEN` hoy no se puede representar en iOS.
+
+**Cómo se comporta (confirmado por el usuario, 2026-12-02):**
+
+- Es una opción más del `BudgetPeriodSheet`: se puede elegir o no.
+- **No pide fecha límite.** Toma el monto total actual y la fecha de inicio, y
+  nada más.
+- El historial cambia de forma: en lugar de un periodo, se agrupa **por mes
+  natural**, y el monto del mes hace de dinero disponible.
+
+**Lo que muestra el historial en modo OPEN**, de arriba abajo por cada mes
+(meses de más reciente a más antiguo):
+
+1. Encabezado con el nombre del mes.
+2. Dos cifras lado a lado: **ingresos** del mes (`€0`, `+€177`) y **gastos**
+   del mes (`−€803.96`, `−€2,496.47`).
+3. Debajo, a todo lo ancho, el **neto** del mes (`−€803.96`, `−€2,319.47`),
+   que es ingresos menos gastos.
+4. La lista de días del mes, cada uno plegable y con su total a la derecha; un
+   día con saldo a favor se muestra con signo (`+€54.5`).
+
+**Reglas que esto implica y que hay que resolver al implementar:**
+
+- Los meses sin movimiento no aparecen (en la captura, diciembre arranca en el
+  día 12 y no hay huecos vacíos antes).
+- Los ingresos del mes son los `isIncome`; los gastos, el resto. El neto los
+  combina, así que el resumen mensual **sí** cuenta ajustes — a diferencia del
+  analytics, que los excluye (ver 0.4). Conviene decidirlo explícitamente.
+- `getDaysForPeriod`, `getPeriodEndDate` y `viewPeriod` ya están descritos
+  abajo con la semántica de Android.
+
+**Semántica de Android, para no re-derivarla:**
 
 ```kotlin
 isConfigured          = period == OPEN || endDate != null
@@ -113,8 +145,6 @@ viewPeriod(hoy)       = OPEN y horizonte futuro -> DAILY, si no OPEN
 rollOpenHorizon(hoy)  = extiende endDate hasta hoy
 hasEnded(hoy)         = (period != OPEN || isArchived) && hoy > fin
 ```
-
-Un CSV con `budget_period=OPEN` hoy no se puede representar en iOS.
 
 ---
 
