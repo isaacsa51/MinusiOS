@@ -13,6 +13,7 @@ struct AnalyticsView: View {
     @State private var timeRangeMode: TimeRangeMode = .total
     @State private var pageIndex = 0
     @State private var pocketBeingEdited: SavingsPocket?
+    @State private var isEditingLimits = false
 
     var periodId: UUID? = nil
 
@@ -51,15 +52,23 @@ struct AnalyticsView: View {
                 periodRepo: dependencies.periodRepository,
                 transactionRepo: dependencies.transactionRepository,
                 pocketRepo: dependencies.savingsPocketRepository,
-                savingsPreferencesRepo: dependencies.savingsPreferencesRepository
+                savingsPreferencesRepo: dependencies.savingsPreferencesRepository,
+                categoryRepo: dependencies.categoryRepository
             )
             viewModel = vm
             await vm.load(periodId: periodId)
             await vm.loadSavings()
+            await vm.loadCategoryLimits()
+            await vm.loadLimitableCategories(from: dependencies.categoryRepository)
         }
         .sheet(item: $pocketBeingEdited) { pocket in
             if let viewModel {
                 PocketEntrySheet(pocket: pocket, viewModel: viewModel)
+            }
+        }
+        .sheet(isPresented: $isEditingLimits) {
+            if let viewModel {
+                CategoryLimitsSheet(viewModel: viewModel)
             }
         }
     }
@@ -112,6 +121,8 @@ struct AnalyticsView: View {
                     SpendingHeatmapCalendar(period: period, dailyTotals: viewModel.analytics.dailyTotals)
 
                     categoryBreakdownCard(viewModel)
+
+                    categoryLimitsCard(viewModel)
 
                     savingsRecommendationCard(viewModel)
 
@@ -428,6 +439,49 @@ struct AnalyticsView: View {
     }
 
     @ViewBuilder
+    private func categoryLimitsCard(_ viewModel: AnalyticsViewModel) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Label("Category limits", systemImage: "gauge.with.needle")
+                    .font(.subheadline)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Color.minus.textSecondary)
+
+                Spacer()
+
+                Button(viewModel.categoryLimits.isEmpty ? "Set one" : "Edit") {
+                    isEditingLimits = true
+                }
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Color.minus.primaryAction)
+            }
+
+            if viewModel.categoryLimits.isEmpty {
+                Text("Cap what a category may take out of a week or a whole period, and see how it's tracking.")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Color.minus.textSecondary)
+            } else {
+                VStack(spacing: 14) {
+                    ForEach(viewModel.categoryLimits) { status in
+                        CategoryLimitRow(
+                            status: status,
+                            spentText: viewModel.formattedAmount(status.spent),
+                            limitText: viewModel.formattedAmount(status.limit.amount),
+                            remainingText: viewModel.formattedAmount(
+                                status.remaining > 0 ? status.remaining : -status.remaining
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(20)
+        .background(Color.minus.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
+    @ViewBuilder
     private func savingsPocketsCard(_ viewModel: AnalyticsViewModel) -> some View {
         if !viewModel.pocketStatuses.isEmpty {
             VStack(alignment: .leading, spacing: 16) {
@@ -699,5 +753,167 @@ private struct PocketEntrySheet: View {
         }
         .background(Color.minus.background.ignoresSafeArea())
         .presentationSizing(.fitted)
+    }
+}
+
+/// One category's limit and how it's tracking.
+private struct CategoryLimitRow: View {
+    let status: CategoryLimitStatus
+    let spentText: String
+    let limitText: String
+    let remainingText: String
+
+    private var paceColor: Color {
+        switch status.pace {
+        case .onTrack: return Color.minus.primaryAction
+        case .ahead: return Color.minus.expensePill
+        case .over: return Color.minus.destructive
+        }
+    }
+
+    private var paceLabel: String {
+        switch status.pace {
+        case .onTrack: return String(localized: "On track")
+        case .ahead: return String(localized: "Going fast")
+        case .over: return String(localized: "Over")
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(status.name)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Color.minus.textPrimary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 8)
+
+                Text(paceLabel)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(paceColor)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(paceColor.opacity(0.18))
+                    .clipShape(Capsule())
+            }
+
+            ProgressView(value: status.projectedFraction())
+                .tint(paceColor)
+
+            HStack {
+                Text("\(spentText) of \(limitText)")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.minus.textSecondary)
+
+                Spacer()
+
+                Text(status.remaining >= 0
+                     ? String(localized: "\(remainingText) left")
+                     : String(localized: "\(remainingText) over"))
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(status.remaining >= 0 ? Color.minus.textSecondary : paceColor)
+            }
+
+            Text(status.limit.unit == .WEEKLY
+                 ? String(localized: "This week")
+                 : String(localized: "This budget period"))
+                .font(.system(size: 12))
+                .foregroundStyle(Color.minus.textSecondary)
+        }
+    }
+}
+
+/// Setting, changing and clearing limits, one category at a time.
+private struct CategoryLimitsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let viewModel: AnalyticsViewModel
+
+    @State private var selectedCategory: String?
+    @State private var amountText = ""
+    @State private var unit: CategoryLimitUnit = .PERIOD
+
+    private var amount: Decimal? {
+        let raw = CurrencyInputFormatter.stripFormatting(amountText)
+        guard let value = Decimal(string: raw), value > 0 else { return nil }
+        return value
+    }
+
+    private var existingLimits: [String: CategoryLimit] {
+        Dictionary(
+            uniqueKeysWithValues: viewModel.categoryLimits.map { ($0.name, $0.limit) }
+        )
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Category") {
+                    Picker("Category", selection: $selectedCategory) {
+                        Text("Pick one").tag(String?.none)
+                        ForEach(viewModel.limitableCategories) { category in
+                            Text(category.name).tag(String?.some(category.name))
+                        }
+                    }
+                }
+
+                if let selectedCategory {
+                    Section("Limit") {
+                        HStack {
+                            Text("Amount")
+                            Spacer()
+                            TextField("0.00", text: $amountText)
+                                .keyboardType(.decimalPad)
+                                .multilineTextAlignment(.trailing)
+                                .frame(maxWidth: 140)
+                        }
+
+                        Picker("Resets", selection: $unit) {
+                            Text("Every week").tag(CategoryLimitUnit.WEEKLY)
+                            Text("Every budget period").tag(CategoryLimitUnit.PERIOD)
+                        }
+
+                        Button("Save limit") {
+                            guard let amount else { return }
+                            Task {
+                                await viewModel.setLimit(
+                                    CategoryLimit(amount: amount, unit: unit),
+                                    forCategoryNamed: selectedCategory
+                                )
+                                dismiss()
+                            }
+                        }
+                        .disabled(amount == nil)
+
+                        if existingLimits[selectedCategory] != nil {
+                            Button("Remove limit", role: .destructive) {
+                                Task {
+                                    await viewModel.setLimit(nil, forCategoryNamed: selectedCategory)
+                                    dismiss()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Category limits")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
+            // Picking a category shows what it already has, so editing starts
+            // from the current limit instead of a blank field.
+            .onChange(of: selectedCategory) { _, newValue in
+                guard let newValue, let existing = existingLimits[newValue] else {
+                    amountText = ""
+                    unit = .PERIOD
+                    return
+                }
+                amountText = "\(existing.amount)"
+                unit = existing.unit
+            }
+        }
     }
 }

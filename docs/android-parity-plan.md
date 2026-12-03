@@ -382,13 +382,25 @@ gasto y los números quedan mal).
 
 ---
 
-## Fase 4 — Límites por categoría
+## Fase 4 — Límites por categoría ✅
 
 `domain/calculator/CategoryLimits.kt` · `presentation/ui/analytics/CategoryLimitsCard.kt` ·
 `presentation/ui/editor/category/CategoryLimitCard.kt`
 
-Un límite es `(amount, unit)` con `unit ∈ {WEEKLY, PERIOD}` colgado de la
-categoría.
+Implementada el 2026-12-03. Un límite es `(amount, unit)` con
+`unit ∈ {WEEKLY, PERIOD}` colgado de la categoría — las columnas ya existían
+desde 0.3.
+
+**Decisiones de implementación:**
+
+- Los límites se miden sobre **todas** las transacciones, no sobre las del
+  periodo activo: un límite semanal puede cruzar dos periodos, y filtrar por
+  periodo le comería días a la semana.
+- La semana arranca en el primer día de la semana del locale, vía
+  `Calendar.dateInterval(of: .weekOfYear:)`.
+- `EditorViewModel.currentAmount` salió de extraer el parseo del importe que
+  ya hacía `saveTransaction`, para que la tira en vivo y el guardado lean la
+  misma cifra en lugar de calcularla cada uno por su lado.
 
 ### Ventana de medición
 
@@ -424,10 +436,22 @@ y lo acota a 0..1 — eso es lo que hace que la barra se mueva mientras escribes
 
 ---
 
-## Fase 5 — Split de gasto y ranking de categorías
+## Fase 5 — Split de gasto y ranking de categorías ✅
 
 `domain/calculator/SplitExpense.kt` · `domain/calculator/CategorySuggestion.kt` ·
 `presentation/ui/editor/sheets/split/` · `presentation/ui/editor/category/SplitCategoryPills.kt`
+
+Implementada el 2026-12-03.
+
+**El conflicto que había que resolver:** en el numpad de iOS `+` ya significa
+"sumar" (`100+50` se evalúa como 150). Android le da la decisión al campo de
+categoría, y la comprobación del split va **antes** de evaluar la expresión.
+Así quedó. `SplitPreviewStrip` existe precisamente para que se vea que `+`
+cambió de significado.
+
+El ordenamiento del ranking es **estable**: a igualdad de puntos se conserva el
+orden anterior (más usadas primero). Sin eso las categorías empatadas bailarían
+en cada pulsación.
 
 ### Split
 
@@ -627,7 +651,9 @@ de normalización de montos no se pierde.
 Fase 0           cimientos, 0.6 incluida            ← hecho
 Fase 1 + 2       Subscriptions y marcar pagado      ← hecho
 Fase 3           bolsillos de ahorro                ← hecho
-Fase 4 + 5       categorías: límites, split, ranking ← siguiente (0.3 ya está hecha)
+Fase 4           límites por categoría              ← hecho
+Fase 5           split de gasto y ranking           ← hecho
+Fase 6           onboarding y tutoriales           ← siguiente
 Fase 6           onboarding y tutoriales
 Fase 7           pantallas de soporte
 Fase 8           búsqueda en historial (alcance recortado)

@@ -249,6 +249,27 @@ struct EditorView: View {
 
                     CategoryInputRow(viewModel: viewModel, showsNote: useTransactionNotes)
 
+                    if viewModel.hasValue, !viewModel.splitPreview.isEmpty {
+                        SplitPreviewStrip(
+                            parts: viewModel.splitPreview,
+                            currencySymbol: Currency.find(
+                                byCode: budgetVM?.activePeriod?.currency ?? ""
+                            )?.symbol ?? "$"
+                        )
+                        .transition(.opacity)
+                    }
+
+                    if viewModel.hasValue, let limit = viewModel.activeCategoryLimit {
+                        CategoryLimitStrip(
+                            status: limit,
+                            pending: viewModel.pendingAmountForLimit,
+                            currencySymbol: Currency.find(
+                                byCode: budgetVM?.activePeriod?.currency ?? ""
+                            )?.symbol ?? "$"
+                        )
+                        .transition(.opacity)
+                    }
+
                     if isChoosingSurplus, let budgetVM {
                         SurplusDecisionPad(
                             amount: budgetVM.pendingSurplusAmount,
@@ -349,6 +370,11 @@ struct EditorView: View {
                     isShowingHistorySheet = false
                 }
             }
+        }
+        // The strip follows whatever is typed, so the lookup runs on every
+        // change rather than only when the editor appears.
+        .onChange(of: viewModel?.categoryText ?? "") { _, _ in
+            Task { await viewModel?.refreshCategoryLimit() }
         }
         .onChange(of: isShowingHistorySheet) { _, isShowing in
             if !isShowing {

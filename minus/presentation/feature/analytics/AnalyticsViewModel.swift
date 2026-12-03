@@ -21,6 +21,8 @@ class AnalyticsViewModel {
     private let preferencesRepository: (any SavingsPreferencesRepository)?
     private let recordPocketEntryUseCase: RecordPocketEntryUseCase?
     private let syncGoalPocketUseCase: SyncGoalPocketUseCase?
+    private let getCategoryLimitsUseCase: GetCategoryLimitsUseCase?
+    private let setCategoryLimitUseCase: SetCategoryLimitUseCase?
 
     /// Savings is optional so the categories-graph tests, which care about
     /// nothing else, can build this without a pocket store.
@@ -28,7 +30,8 @@ class AnalyticsViewModel {
         periodRepo: PeriodRepository,
         transactionRepo: TransactionRepository,
         pocketRepo: (any SavingsPocketRepository)? = nil,
-        savingsPreferencesRepo: (any SavingsPreferencesRepository)? = nil
+        savingsPreferencesRepo: (any SavingsPreferencesRepository)? = nil,
+        categoryRepo: (any CategoryRepository)? = nil
     ) {
         self.getCurrentPeriodUseCase = GetCurrentPeriodIdIUseCase(repository: periodRepo)
         self.getPeriodUseCase = GetPeriodUseCase(repository: periodRepo)
@@ -47,6 +50,49 @@ class AnalyticsViewModel {
             self.syncGoalPocketUseCase = nil
         }
         self.savingsPreferences = savingsPreferencesRepo?.getSavingsPreferences() ?? .default
+        if let categoryRepo {
+            self.getCategoryLimitsUseCase = GetCategoryLimitsUseCase(
+                categoryRepository: categoryRepo,
+                transactionRepository: transactionRepo,
+                periodRepository: periodRepo
+            )
+            self.setCategoryLimitUseCase = SetCategoryLimitUseCase(categoryRepository: categoryRepo)
+        } else {
+            self.getCategoryLimitsUseCase = nil
+            self.setCategoryLimitUseCase = nil
+        }
+    }
+
+    // MARK: - Category limits
+
+    private(set) var categoryLimits: [CategoryLimitStatus] = []
+    /// Every category the user could put a limit on, for the editor sheet.
+    private(set) var limitableCategories: [Category] = []
+
+    func loadCategoryLimits() async {
+        guard let getCategoryLimitsUseCase else { return }
+        do {
+            categoryLimits = try await getCategoryLimitsUseCase.execute()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func loadLimitableCategories(from repository: any CategoryRepository) async {
+        do {
+            limitableCategories = try await repository.getActiveCategories()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func setLimit(_ limit: CategoryLimit?, forCategoryNamed name: String) async {
+        do {
+            try await setCategoryLimitUseCase?.execute(categoryNamed: name, limit: limit)
+            await loadCategoryLimits()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     // MARK: - Savings pockets

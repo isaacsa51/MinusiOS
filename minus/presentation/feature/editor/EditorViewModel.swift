@@ -22,7 +22,8 @@ class EditorViewModel {
     var categoryText: String = ""
     var extraNoteText: String = ""
     
-    private(set) var savedCategories: [Category] = []
+    private(set) var storedCategories: [Category] = []
+    private(set) var recentTransactions: [Transaction] = []
     
     var errorMessage: String?
     
@@ -84,6 +85,10 @@ class EditorViewModel {
     private let sendDebugNotificationsUseCase = SendDebugNotificationsUseCase()
     private let transactionRepository: TransactionRepository
     private let categoryRepository: CategoryRepository
+    private let getCategoryLimitsUseCase: GetCategoryLimitsUseCase
+
+    /// The limit on whatever category is typed right now, if it has one.
+    private(set) var activeCategoryLimit: CategoryLimitStatus?
 
     private static let operatorSet: Set<Character> = ["+", "-", "*", "/"]
 
@@ -100,7 +105,75 @@ class EditorViewModel {
             categoryRepo: categoryRepo
         )
         self.editTransactionUseCase = EditTransactionUseCase(repository: transactionRepo)
+        self.getCategoryLimitsUseCase = GetCategoryLimitsUseCase(
+            categoryRepository: categoryRepo,
+            transactionRepository: transactionRepo,
+            periodRepository: periodRepo
+        )
     }
+
+    /// Looks up the limit for whatever is typed in the category field. Called
+    /// as the text changes, so the strip under the field tracks it.
+    func refreshCategoryLimit() async {
+        let name = categoryText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else {
+            activeCategoryLimit = nil
+            return
+        }
+        activeCategoryLimit = try? await getCategoryLimitsUseCase.execute(forCategoryNamed: name)
+    }
+
+    /// The amount on the numpad right now, expression and all. Nil when there
+    /// isn't a usable number yet.
+    var currentAmount: Decimal? {
+        if hasExpression {
+            guard let result = evaluate(rawAmount), result.isFinite, result > 0 else { return nil }
+            return Decimal(string: formatResult(result)) ?? Decimal(result)
+        }
+        guard let value = Decimal(string: rawAmount), value > 0 else { return nil }
+        return value
+    }
+
+    /// What the typed amount would add to the category's limit. Only a plain
+    /// expense counts: an income or a decrease doesn't spend the category, and
+    /// a split lands on several at once rather than on this one.
+    var pendingAmountForLimit: Decimal? {
+        guard transactionMode == .expense, splitPreview.isEmpty else { return nil }
+        return currentAmount
+    }
+
+    // MARK: - Splitting across categories
+
+    /// How the typed amount and categories line up, while they're being typed.
+    /// Empty when this isn't a split at all.
+    var splitPreview: [SplitPreviewPart] {
+        guard !isExistingCategory(categoryText) else { return [] }
+        return SplitExpenseCalculator.preview(
+            input: rawAmount, categoryText: categoryText, evaluateTerm: evaluateTerm
+        )
+    }
+
+    /// A category the user already has can legitimately contain a `+` in its
+    /// name, and then the field names one category rather than several.
+    private func isExistingCategory(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        return savedCategories.contains { $0.name == trimmed }
+    }
+
+    /// One term of a split, which may itself be an expression.
+    private func evaluateTerm(_ term: String) -> Decimal? {
+        let trimmed = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        if trimmed.contains(where: { Self.operatorSet.contains($0) }) {
+            guard let result = evaluate(trimmed), result.isFinite, result > 0 else { return nil }
+            return Decimal(string: formatResult(result)) ?? Decimal(result)
+        }
+        return Decimal(string: trimmed)
+    }
+
+
     
     func startEditing(
         id: UUID,
@@ -300,14 +373,28 @@ class EditorViewModel {
             return
         }
 
-        let amountValue: Decimal
-        if hasExpression {
-            guard let result = evaluate(rawAmount), result.isFinite, result > 0 else { return }
-            amountValue = Decimal(string: formatResult(result)) ?? Decimal(result)
-        } else {
-            guard let value = Decimal(string: rawAmount), value > 0 else { return }
-            amountValue = value
+        switch SplitExpenseCalculator.outcome(
+            input: rawAmount,
+            categoryText: categoryText,
+            isExistingCategory: { [weak self] in self?.isExistingCategory($0) ?? false },
+            evaluateTerm: { [weak self] in self?.evaluateTerm($0) }
+        ) {
+        case .split(let parts):
+            saveSplit(parts)
+            return
+        case .mismatch(let amounts, let categories):
+            errorMessage = String(
+                localized: "\(amounts) amounts for \(categories) categories — give each category its own amount."
+            )
+            return
+        case .invalidAmount:
+            errorMessage = String(localized: "Every part of a split needs an amount above zero.")
+            return
+        case .notSplit:
+            break
         }
+
+        guard let amountValue = currentAmount else { return }
         
         let trimmed = categoryText.trimmingCharacters(in: .whitespacesAndNewlines)
         let categoryName: String?
@@ -393,12 +480,57 @@ class EditorViewModel {
     /// The suggestion list comes straight from the category table, already
     /// ordered most-used first. It used to be rebuilt from every transaction on
     /// each call, which could not carry a usage count or a hidden flag.
+    /// Books one transaction per part. They are separate expenses once saved:
+    /// each lands on its own category, which is the whole point of splitting.
+    private func saveSplit(_ parts: [ExpenseSplit]) {
+        guard editingTransactionId == nil else {
+            errorMessage = String(localized: "Edit one transaction at a time — a split can't replace it.")
+            return
+        }
+        guard !isRecurring else {
+            errorMessage = String(localized: "A recurring payment can't be split across categories.")
+            return
+        }
+
+        let trimmedNote = extraNoteText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let note: String? = trimmedNote.isEmpty ? nil : trimmedNote
+
+        Task {
+            do {
+                for part in parts {
+                    try await addExpenseUseCase.execute(
+                        amount: part.amount,
+                        categoryName: part.category,
+                        isCreditCardCharge: isCreditCardCharge,
+                        extraNote: note
+                    )
+                }
+                await loadSavedCategories()
+                await onTransactionSaved?()
+                clearAll()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
     func loadSavedCategories() async {
         do {
-            savedCategories = try await categoryRepository.getActiveCategories()
+            storedCategories = try await categoryRepository.getActiveCategories()
+            recentTransactions = try await transactionRepository.getAllTransactions()
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// The chips, ordered by what the user usually spends on around this hour
+    /// for about this much. Falls back to the stored order — most used first.
+    var savedCategories: [Category] {
+        CategorySuggestionRanker.rank(
+            storedCategories,
+            history: recentTransactions,
+            typedAmount: currentAmount
+        )
     }
     
     func clearAll() {
@@ -420,7 +552,12 @@ class EditorViewModel {
         showRecurrenceOptions = false
     }
     
+    /// Picking a chip replaces only the category being typed — the part after
+    /// the last `+` — and leaves a trailing `+` while there are still amounts
+    /// without a category of their own.
     func selectCategory(_ category: Category) {
-        categoryText = category.name
+        categoryText = SplitExpenseCalculator.afterPicking(
+            category.name, in: categoryText, input: rawAmount
+        )
     }
 }

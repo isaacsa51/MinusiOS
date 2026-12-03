@@ -54,6 +54,10 @@ struct CategoryInputRow: View {
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
                     .focused($isCategoryFocused)
+                    .onChange(of: viewModel.categoryText) { _, newValue in
+                        let collapsed = SplitExpenseCalculator.collapsingPluses(newValue)
+                        if collapsed != newValue { viewModel.categoryText = collapsed }
+                    }
 
                 if isCategoryFocused {
                     Button {
