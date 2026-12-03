@@ -73,6 +73,12 @@ struct SubscriptionsScreen: View {
                 heroCard(viewModel)
 
                 if !viewModel.overview.dueSoon.isEmpty {
+                    HintTip(
+                        icon: "checkmark.circle",
+                        text: "Marking a charge paid records the expense for you. Skip it if the money isn't going out this time.",
+                        storageKey: HintTipKey.subscriptionsDue
+                    )
+
                     section(String(localized: "Due soon")) {
                         VStack(spacing: 8) {
                             ForEach(viewModel.overview.dueSoon) { charge in

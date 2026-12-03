@@ -16,6 +16,7 @@ struct minusApp: App {
     // Create single instance of the navigator(router)
     @State private var router = NavigationRouter()
     @State private var themeManager = ThemeManager()
+    @AppStorage("onboardingCompleted") private var onboardingCompleted = false
 
     let container: ModelContainer
     private let dependencies: AppDependencies
@@ -65,7 +66,20 @@ struct minusApp: App {
 
     var body: some Scene {
         WindowGroup {
-            NavigationStack(path: $router.path) {
+            Group {
+                if onboardingCompleted {
+                    main
+                } else {
+                    OnboardingView()
+                }
+            }
+            .preferredColorScheme(themeManager.colorScheme)
+            .environment(themeManager)
+        }
+    }
+
+    private var main: some View {
+        NavigationStack(path: $router.path) {
                 ThemeProvider(light: AppTheme.light, dark: AppTheme.dark) {
                     // initial screen is numpad
                     EditorView()
@@ -89,12 +103,9 @@ struct minusApp: App {
                         .tint(Color.minus.primaryAction)
                 }
             }
-            .ignoresSafeArea(.keyboard)
-            .preferredColorScheme(themeManager.colorScheme)
-            .environment(router)
-            .environment(themeManager)
-            .environment(\.dependencies, dependencies)
-            .modelContainer(container)
-        }
+        .ignoresSafeArea(.keyboard)
+        .environment(router)
+        .environment(\.dependencies, dependencies)
+        .modelContainer(container)
     }
 }

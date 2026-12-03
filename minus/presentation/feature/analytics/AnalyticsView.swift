@@ -120,6 +120,12 @@ struct AnalyticsView: View {
 
                     SpendingHeatmapCalendar(period: period, dailyTotals: viewModel.analytics.dailyTotals)
 
+                    HintTip(
+                        icon: "hand.tap",
+                        text: "Tap Trend or Categories above to switch what the graph shows, and the arrows to walk back through the period.",
+                        storageKey: HintTipKey.analyticsGraph
+                    )
+
                     categoryBreakdownCard(viewModel)
 
                     categoryLimitsCard(viewModel)

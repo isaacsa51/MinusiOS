@@ -247,6 +247,16 @@ struct EditorView: View {
 
                     Spacer()
 
+                    if viewModel.hasValue {
+                        HintTip(
+                            icon: "arrow.triangle.branch",
+                            text: "Name two categories with a plus — comida+taxi — to split the amount between them.",
+                            storageKey: HintTipKey.editorCategories
+                        )
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 8)
+                    }
+
                     CategoryInputRow(viewModel: viewModel, showsNote: useTransactionNotes)
 
                     if viewModel.hasValue, !viewModel.splitPreview.isEmpty {
