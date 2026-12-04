@@ -8,18 +8,53 @@
 import SwiftUI
 
 extension Color {
-    static let minus = MinusTheme()
+    /// The live theme, read in a few hundred places. It is a `var` because the
+    /// appearance screen can change it: `ThemeManager` swaps the whole struct
+    /// and then forces a redraw, rather than every call site observing it.
+    nonisolated(unsafe) static var minus = MinusTheme()
 }
 
 struct MinusTheme {
+    let scheme: AppColorScheme
+    /// True black instead of the system's near-black, for OLED screens.
+    let isAmoled: Bool
+
+    init(scheme: AppColorScheme = .brand, isAmoled: Bool = false) {
+        self.scheme = scheme
+        self.isAmoled = isAmoled
+    }
+
     // main colors
-    let background = Color(uiColor: .systemBackground)
-    let surface = Color(uiColor: .secondarySystemBackground)
-    let surfaceSecondary = Color(uiColor: .tertiarySystemBackground)
+    var background: Color {
+        guard isAmoled else { return Color(uiColor: .systemBackground) }
+        return Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark ? .black : .systemBackground
+        })
+    }
+
+    var surface: Color {
+        guard isAmoled else { return Color(uiColor: .secondarySystemBackground) }
+        // Not black as well: the cards have to stay readable against a black
+        // background, which is exactly what AMOLED takes away.
+        return Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(white: 0.08, alpha: 1)
+                : .secondarySystemBackground
+        })
+    }
+
+    var surfaceSecondary: Color {
+        guard isAmoled else { return Color(uiColor: .tertiarySystemBackground) }
+        return Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(white: 0.14, alpha: 1)
+                : .tertiarySystemBackground
+        })
+    }
 
     // accents
-    let primaryAction = Color(red: 0.19, green: 0.72, blue: 0.39)
-    let success = Color(red: 0.29, green: 0.86, blue: 0.48)
+    var primaryAction: Color { scheme.accent }
+    var success: Color { scheme.accentBright }
     let destructive = Color.red
 
     // texts

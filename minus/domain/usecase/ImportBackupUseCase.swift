@@ -18,6 +18,18 @@ struct ImportBackupResult {
     /// later export doesn't drop them.
     let importedSavingsPockets: Int
     let importedRecurrentOccurrences: Int
+    let activePeriod: ImportedActivePeriod
+}
+
+/// What the import did about which budget is the live one.
+enum ImportedActivePeriod: Equatable {
+    /// The file carried a budget, so it took over and whatever was running
+    /// was closed out.
+    case replacedFromFile
+    /// The file carried none, so the budget already in use stays.
+    case keptExisting
+    /// Neither the file nor the app has one, so the user has to set one up.
+    case needsSetup
 }
 
 /// What a backup file holds, read without writing any of it.
@@ -125,6 +137,11 @@ class ImportBackupUseCase {
         var periodIdCache: [String: UUID] = [:]
         var createdPeriods = 0
 
+        // Captured before anything is written, so "what was running" means
+        // what the user had, not what the file just created.
+        let previouslyActive = try await periodRepository.getActivePeriod()
+        var importedActivePeriodId: UUID?
+
         if let metaFields, let currentExternalId = metaFields["current_period_id"], !currentExternalId.isEmpty {
             let localId = try await resolvedPeriodId(
                 forExternalId: currentExternalId,
@@ -132,6 +149,7 @@ class ImportBackupUseCase {
                 createdCount: &createdPeriods
             )
             periodIdCache[currentExternalId] = localId
+            importedActivePeriodId = localId
         }
 
         for (externalId, row) in parsed.archivedRows where periodIdCache[externalId] == nil {
@@ -141,6 +159,13 @@ class ImportBackupUseCase {
                 createdCount: &createdPeriods
             )
         }
+
+        // The file's budget takes over. Without this the old one stays live:
+        // `getActivePeriod` picks the latest start date that hasn't ended, and
+        // a budget created today outranks one the file says began weeks ago.
+        let activePeriodOutcome = try await adoptActivePeriod(
+            importedId: importedActivePeriodId, previouslyActive: previouslyActive
+        )
 
         try await savingsPocketRepository.save(savingsPockets: parsed.pockets)
         try await recurrentOccurrenceRepository.save(recurrentOccurrences: parsed.occurrences)
@@ -242,8 +267,51 @@ class ImportBackupUseCase {
             creditCardCutoffDay: creditCardCutoffDay,
             dailyBudgetMode: dailyBudgetMode,
             importedSavingsPockets: parsed.pockets.count,
-            importedRecurrentOccurrences: parsed.occurrences.count
+            importedRecurrentOccurrences: parsed.occurrences.count,
+            activePeriod: activePeriodOutcome
         )
+    }
+
+    /// Makes the file's budget the live one by closing everything else that is
+    /// still open. Closing rather than deleting: the old budget keeps its
+    /// transactions and becomes a past period.
+    private func adoptActivePeriod(
+        importedId: UUID?,
+        previouslyActive: PeriodKey?,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) async throws -> ImportedActivePeriod {
+        guard let importedId else {
+            // The file brought no budget of its own, so nothing changes hands.
+            return previouslyActive == nil ? .needsSetup : .keptExisting
+        }
+
+        let imported = try await periodRepository.getPeriod(id: importedId)
+
+        for period in try await periodRepository.getAllPeriods() {
+            guard period.id != importedId else { continue }
+            // Already closed periods are the file's own history.
+            guard period.endDate == nil || period.endDate! > now else { continue }
+
+            // End it the day before the imported budget starts, so the two
+            // don't overlap — but never before it began, and never in the
+            // future, which would leave it open.
+            let dayBefore = imported.map {
+                calendar.date(
+                    byAdding: .day, value: -1, to: calendar.startOfDay(for: $0.startDate)
+                ) ?? now
+            } ?? now
+            let finalEnd = Swift.min(Swift.max(dayBefore, period.startDate), now)
+
+            try await periodRepository.closePeriod(id: period.id, finalEndDate: finalEnd)
+        }
+
+        // An old backup can carry a budget that has already ended. Closing the
+        // user's own then leaves nothing running, and they need to be told
+        // rather than left with no budget and no prompt.
+        return try await periodRepository.getActivePeriod() == nil
+            ? .needsSetup
+            : .replacedFromFile
     }
 
     // MARK: - Reading the file

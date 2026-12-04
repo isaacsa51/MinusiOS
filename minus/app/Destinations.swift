@@ -14,4 +14,8 @@ enum Destinations: Hashable {
     case subscriptions
     case pastPeriods
     case settings
+    case appearance
+    case featureLab
+    case csvGuide
+    case bugReport
 }

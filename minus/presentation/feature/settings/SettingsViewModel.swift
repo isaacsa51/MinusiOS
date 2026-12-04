@@ -20,6 +20,11 @@ class SettingsViewModel {
     /// seen what they're trading.
     var pendingImport: PendingImport?
 
+    /// Set when the import left nothing running — either the file brought no
+    /// budget and there wasn't one, or the one it brought had already ended.
+    /// The view turns this into the new-budget sheet.
+    var needsBudgetSetup = false
+
     struct PendingImport: Identifiable {
         let id = UUID()
         let csv: String
@@ -139,13 +144,29 @@ class SettingsViewModel {
                 creditCardPreferenceRepository.setCreditCardPaymentsEnabled(true)
             }
 
-            importResultMessage = String(
-                localized: "Imported \(result.importedTransactions) new and updated \(result.updatedTransactions) existing transactions across \(result.createdPeriods) new period(s)."
-            )
+            importResultMessage = Self.summary(of: result)
+            needsBudgetSetup = result.activePeriod == .needsSetup
         } catch {
             errorMessage = error.localizedDescription
         }
         isImporting = false
+    }
+
+    /// Says what happened to the live budget as well as the counts: replacing
+    /// it is the part of an import the user most needs to notice.
+    private static func summary(of result: ImportBackupResult) -> String {
+        let counts = String(
+            localized: "Imported \(result.importedTransactions) new and updated \(result.updatedTransactions) existing transactions across \(result.createdPeriods) new period(s)."
+        )
+
+        switch result.activePeriod {
+        case .replacedFromFile:
+            return counts + " " + String(localized: "The backup's budget is now the one in use.")
+        case .keptExisting:
+            return counts + " " + String(localized: "Your current budget was left as it is.")
+        case .needsSetup:
+            return counts + " " + String(localized: "There's no budget running — set one up to carry on.")
+        }
     }
 
     private func writeToTempFile(_ content: String) throws -> URL {

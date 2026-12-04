@@ -84,6 +84,10 @@ struct minusApp: App {
                     OnboardingView()
                 }
             }
+            // `Color.minus` is a global the theme manager swaps, so nothing
+            // redraws on its own. Keying the tree on the revision rebuilds it
+            // once when the palette changes, and never otherwise.
+            .id(themeManager.revision)
             .preferredColorScheme(themeManager.colorScheme)
             .environment(themeManager)
         }
@@ -101,6 +105,14 @@ struct minusApp: App {
                                 EditorView()
                             case .settings:
                                 SettingsView()
+                            case .appearance:
+                                AppearanceScreen()
+                            case .featureLab:
+                                FeatureLabScreen()
+                            case .csvGuide:
+                                CsvGuideScreen()
+                            case .bugReport:
+                                BugReportScreen()
                             case .history:
                                 HistoryScreen()
                             case .analytics(let periodId):

@@ -535,7 +535,7 @@ Los tutoriales son overlays con flags independientes por pantalla:
 
 ---
 
-## Fase 7 — Pantallas de soporte
+## Fase 7 — Pantallas de soporte ✅ (salvo changelog)
 
 Poca lógica, valor real. Van juntas porque comparten el patrón "ruta nueva +
 preferencia persistida".
@@ -559,27 +559,43 @@ el equivalente de `versionCode` es `CFBundleVersion` como entero.
 
 Incluye además pantalla de historial de versiones y visor de media.
 
-### Appearance
+### Appearance ✅
 
-Android tiene pantalla propia con preview en vivo (`MockDisplay`) y mucho más
-que elegir que iOS: 18 esquemas de color, color dinámico, 3 niveles de
-contraste, 4 modos tipográficos, AMOLED, fuente redondeada e idioma in-app.
-iOS tiene una sección con 3 modos. Conviene decidir **cuánto** de eso se quiere
-antes de abrir la pantalla; el subconjunto mínimo razonable es esquema de color
-+ AMOLED.
+Implementada el 2026-12-04 con el subconjunto propuesto: **8 esquemas de
+acento + AMOLED**, con preview en vivo. Quedan fuera de Android el color
+dinámico, los 3 contrastes, las 4 tipografías y el idioma in-app.
+
+**Cómo se cambia el acento sin tocar 368 sitios:** `Color.minus` se lee como
+constante global en 368 lugares. `MinusTheme` pasó de constantes a propiedades
+calculadas sobre esquema + AMOLED, así que las llamadas no cambian.
+`Color.minus` es ahora un `var` que `ThemeManager` reemplaza — pero un global
+no es observable, así que el manager lleva un contador `revision` y la raíz
+hace `.id(themeManager.revision)`: reconstruye el árbol una vez al cambiar la
+paleta y nunca el resto del tiempo. Es la parte más discutible del diseño; la
+alternativa era que 368 sitios observaran el tema.
+
+**AMOLED solo ennegrece el fondo**, no las superficies: si ambos fueran negros
+las tarjetas desaparecerían, que es justo el contraste que AMOLED quita.
+
+De paso, `AppThemeMode.title` tenía "Seguir sistema"/"Claro"/"Oscuro"
+hardcodeados en español; ahora pasa por `String(localized:)`.
 
 ### Feature Lab, Bug Report, CSV Sync Guide, Widget Gallery
 
-- **Feature Lab** — switches de funciones experimentales (`notificationScan`,
-  `categoryGridMode`, `categoryPickerDirectPopup`, `newCategoryTag`,
-  `invertHistoryList`…). En iOS varios de esos flags ni existen todavía.
-- **Bug Report** — pantalla + MVI propios.
-- **CSV Sync Guide** — explica el flujo de CSV. Vale la pena ahora que iOS
-  habla el formato completo de 28 columnas.
-- **Widget Gallery** — sheet que muestra los widgets disponibles. Ojo que
-  `MinusWidgetControl.swift` y `MinusWidgetLiveActivity.swift` siguen siendo las
-  plantillas de Xcode registradas en el bundle: hay que implementarlas o
-  sacarlas antes de presumir una galería.
+- **Changelog** — pospuesto a petición del usuario (2026-12-04).
+- **Feature Lab** ✅ — solo lleva banderas que hacen algo: orden invertido del
+  historial (implementado) y reactivar las pistas. Los cinco flags de Android
+  que iOS no implementa quedan fuera: interruptores que no mueven nada enseñan
+  que la pantalla no sirve.
+- **Bug Report** ✅ — recoge versión, sistema, dispositivo y **conteos**, y deja
+  copiar o compartir. No envía a ninguna parte: no hay dirección e inventarla
+  dejaría los reportes en un agujero. Sin importes, categorías ni notas — eso
+  son las finanzas del usuario y acabarían pegadas donde comparta el texto.
+- **CSV Sync Guide** ✅
+- **Widget Gallery** ✅ — y `MinusWidgetControl` / `MinusWidgetLiveActivity`
+  quedaron **desregistrados del bundle**: seguían siendo las plantillas de
+  Xcode y se publicarían tal cual. Los archivos siguen ahí; es una línea
+  revertirlo cuando alguien los implemente.
 - **Preview de import de CSV** ✅ (2026-12-03). `ImportBackupUseCase` se partió
   en `parse` (lee y valida, no escribe), `preview` (resume) y `execute`
   (parsea y escribe), compartiendo el mismo parseo para que el preview no
@@ -672,7 +688,8 @@ Fase 3           bolsillos de ahorro                ← hecho
 Fase 4           límites por categoría              ← hecho
 Fase 5           split de gasto y ranking           ← hecho
 Fase 6           onboarding y tutoriales           ← hecho
-Fase 7           pantallas de soporte               ← siguiente
+Fase 7           pantallas de soporte               ← hecho (changelog pospuesto)
+Fase 8           búsqueda en historial              ← siguiente
 Fase 6           onboarding y tutoriales
 Fase 7           pantallas de soporte
 Fase 8           búsqueda en historial (alcance recortado)

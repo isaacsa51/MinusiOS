@@ -70,6 +70,45 @@ enum RecurringExpenseCalculator {
         )
     }
 
+    /// Ceiling on the walk forward. A year is past any real cycle, and it
+    /// keeps the search bounded when everything in sight is already resolved.
+    private static let nextChargeHorizonDays = 370
+
+    /// The first charge date from `today` on that nobody has paid or skipped.
+    ///
+    /// `resolvedDays` is keyed by the template's `clientGeneratedId`, the id
+    /// the occurrence store uses.
+    static func nextUnresolvedChargeDate(
+        for transaction: Transaction,
+        resolvedDays: [String: Set<Date>],
+        today: Date = Date(),
+        calendar: Calendar = .current
+    ) -> Date? {
+        let startOfToday = calendar.startOfDay(for: today)
+        guard let horizon = calendar.date(
+            byAdding: .day, value: nextChargeHorizonDays, to: startOfToday
+        ) else { return nil }
+
+        let resolved = resolvedDays[transaction.clientGeneratedId] ?? []
+        return chargeDates(
+            for: transaction, from: startOfToday, through: horizon, calendar: calendar
+        ).first { !resolved.contains($0) }
+    }
+
+    /// Resolved occurrence dates by charge, in the shape the lookup above
+    /// wants.
+    static func resolvedDays(
+        from occurrences: [RecurrentOccurrence],
+        calendar: Calendar = .current
+    ) -> [String: Set<Date>] {
+        var resolved: [String: Set<Date>] = [:]
+        for occurrence in occurrences {
+            resolved[occurrence.transactionExternalId, default: []]
+                .insert(calendar.startOfDay(for: occurrence.occurrenceDate))
+        }
+        return resolved
+    }
+
     /// The charges still running on `day`: not deleted, and not already past
     /// their end date.
     static func active(

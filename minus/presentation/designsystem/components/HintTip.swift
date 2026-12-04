@@ -62,4 +62,8 @@ enum HintTipKey {
     static let analyticsGraph = "hintAnalyticsGraph"
     static let historyRecurring = "hintHistoryRecurring"
     static let subscriptionsDue = "hintSubscriptionsDue"
+
+    /// Every tip, so the feature lab can bring them all back without having to
+    /// be told about each new one.
+    static let all = [editorCategories, analyticsGraph, historyRecurring, subscriptionsDue]
 }

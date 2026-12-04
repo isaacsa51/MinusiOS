@@ -11,12 +11,14 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.dependencies) private var dependencies
+    @Environment(NavigationRouter.self) private var router
     @AppStorage("showPastPeriodExpenses") private var showPastPeriodExpenses = true
     @AppStorage("useCreditCardPayments") private var useCreditCardPayments = false
     @AppStorage("creditCardCutoffDay") private var creditCardCutoffDay = 0
     @AppStorage("useTransactionNotes") private var useTransactionNotes = false
     @State private var viewModel: SettingsViewModel?
     @State private var goalAmountText = ""
+    @State private var isShowingWidgetGallery = false
     @State private var showCutoffPrompt = false
     @State private var cutoffDayInput = ""
     @State private var showFileImporter = false
@@ -24,30 +26,19 @@ struct SettingsView: View {
 
     var body: some View {
         List {
-            Section("Appearance") {
-                Picker(
-                    "Theme",
-                    selection: Binding(
-                        get: { themeManager.selectedMode },
-                        set: { themeManager.selectedMode = $0 }
-                    )
-                ) {
-                    ForEach(
-                        AppThemeMode.allCases
-                    ) { mode in
-                        Text(
-                            mode.title
-                        )
-                        .tag(
-                            mode
-                        )
+            Section {
+                NavigationLink(value: Destinations.appearance) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "paintpalette")
+                            .foregroundStyle(Color.minus.primaryAction)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Appearance")
+                            Text(themeManager.selectedScheme.displayName)
+                                .font(.footnote)
+                                .foregroundStyle(Color.minus.textSecondary)
+                        }
                     }
                 }
-                .pickerStyle(.segmented)
-
-                Text("The theme saves automatically and applies across the app.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
             }
 
             Section("History") {
@@ -219,12 +210,32 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
 
+                NavigationLink("How CSV backups work", value: Destinations.csvGuide)
+
                 Text("Export or import your transactions, recurring payments, and budget period data in CSV format, compatible with the Android app.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+            Section("More") {
+                Button {
+                    isShowingWidgetGallery = true
+                } label: {
+                    Label("Widgets", systemImage: "square.grid.2x2")
+                }
+
+                NavigationLink(value: Destinations.featureLab) {
+                    Label("Feature lab", systemImage: "flask")
+                }
+
+                NavigationLink(value: Destinations.bugReport) {
+                    Label("Report a problem", systemImage: "ladybug")
+                }
+            }
         }
         .navigationTitle("Settings")
+        .sheet(isPresented: $isShowingWidgetGallery) {
+            WidgetGallerySheet()
+        }
         .navigationBarTitleDisplayMode(.inline)
         .task {
             reserveUpcomingCharges = dependencies.reservedChargesPreferenceRepository
@@ -244,6 +255,22 @@ struct SettingsView: View {
             if let existing = vm.savingsPreferences.savingsGoalAmount {
                 goalAmountText = "\(existing)"
             }
+        }
+        // The import can leave nothing running — the file brought no budget,
+        // or the one it brought had already ended. Ask rather than dumping the
+        // user back into an editor with no budget behind it.
+        .alert("No budget running", isPresented: Binding(
+            get: { viewModel?.needsBudgetSetup ?? false },
+            set: { if !$0 { viewModel?.needsBudgetSetup = false } }
+        )) {
+            Button("Set one up") {
+                viewModel?.needsBudgetSetup = false
+                router.shouldPresentNewBudgetSheet = true
+                router.popToRoot()
+            }
+            Button("Later", role: .cancel) { viewModel?.needsBudgetSetup = false }
+        } message: {
+            Text("This backup didn't leave an active budget. Set one up to start tracking again.")
         }
         .sheet(item: Binding(
             get: { viewModel?.pendingImport },

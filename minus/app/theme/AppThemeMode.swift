@@ -17,11 +17,11 @@ enum AppThemeMode: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .system:
-            return "Seguir sistema"
+            return String(localized: "Match system")
         case .light:
-            return "Claro"
+            return String(localized: "Light")
         case .dark:
-            return "Oscuro"
+            return String(localized: "Dark")
         }
     }
 

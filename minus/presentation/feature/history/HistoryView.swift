@@ -15,6 +15,7 @@ struct HistoryView: View {
     @State private var viewModel: HistoryViewModel?
 
     @AppStorage("showPastPeriodExpenses") private var showPastPeriodExpensesEnabled = true
+    @AppStorage("invertHistoryOrder") private var invertHistoryOrder = false
     @State private var expandedRowId: String?
     @State private var showPastPeriods = false
     @State private var collapsedDates: Set<String> = []
@@ -63,9 +64,13 @@ struct HistoryView: View {
         }
 
         return grouped
-            .sorted { $0.key > $1.key }
+            // Oldest first when inverted — days and the rows inside them, so
+            // the whole list reads one way rather than two.
+            .sorted { invertHistoryOrder ? $0.key < $1.key : $0.key > $1.key }
             .map { (date, txs) in
-                let sorted = txs.sorted { $0.createdAt > $1.createdAt }
+                let sorted = txs.sorted {
+                    invertHistoryOrder ? $0.createdAt < $1.createdAt : $0.createdAt > $1.createdAt
+                }
                 let total = sorted.reduce(Decimal.zero) { total, tx in
                     tx.isIncome ? total - tx.amount : total + tx.amount
                 }
@@ -148,7 +153,12 @@ struct HistoryView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task {
             guard viewModel == nil else { return }
-            let vm = HistoryViewModel(transactionRepository: dependencies.transactionRepository)
+            let vm = HistoryViewModel(
+                transactionRepository: dependencies.transactionRepository,
+                periodRepository: dependencies.periodRepository,
+                categoryRepository: dependencies.categoryRepository,
+                occurrenceRepository: dependencies.recurrentOccurrenceRepository
+            )
             viewModel = vm
             await vm.load()
             if isOpenPeriod, !didCollapseMonthDays {
@@ -301,7 +311,9 @@ struct HistoryView: View {
                                 },
                                 onDelete: {
                                     deleteTransaction(id: tx.id)
-                                }
+                                },
+                                nextChargeDate: viewModel?.nextChargeDates[tx.id],
+                                onMarkAsPaid: markAsPaidAction(for: tx)
                             )
 
                             if tx.id != group.transactions.last?.id {
@@ -391,7 +403,9 @@ struct HistoryView: View {
                     },
                     onDelete: {
                         deleteTransaction(id: tx.id)
-                    }
+                    },
+                    nextChargeDate: viewModel?.nextChargeDates[tx.id],
+                    onMarkAsPaid: markAsPaidAction(for: tx)
                 )
 
                 if tx.id != items.last?.id {
@@ -411,6 +425,19 @@ struct HistoryView: View {
         return isIncome ? "+\(amount)" : amount
     }
 
+    /// Only a recurring charge with something still outstanding can be
+    /// settled; everything else gets no button at all.
+    private func markAsPaidAction(for transaction: Transaction) -> (() -> Void)? {
+        guard transaction.recurrentFrequency != nil,
+              viewModel?.nextChargeDates[transaction.id] != nil
+        else { return nil }
+
+        return {
+            withAnimation(.easeInOut(duration: 0.25)) { expandedRowId = nil }
+            Task { await viewModel?.markAsPaid(transaction) }
+        }
+    }
+
     private func deleteTransaction(id: UUID) {
         withAnimation(.easeInOut(duration: 0.25)) {
             expandedRowId = nil
@@ -422,6 +449,22 @@ struct HistoryView: View {
 }
 
 private struct TransactionRow: View {
+    /// "Due today" reads better than today's date, and "due in 2 days" is the
+    /// case the button exists for.
+    static func chargeDateLabel(for date: Date) -> String {
+        let calendar = Calendar.current
+        let days = calendar.dateComponents(
+            [.day], from: calendar.startOfDay(for: Date()), to: calendar.startOfDay(for: date)
+        ).day ?? 0
+
+        switch days {
+        case ..<0: return String(localized: "Overdue")
+        case 0: return String(localized: "Due today")
+        case 1: return String(localized: "Due tomorrow")
+        default: return String(localized: "Due in \(days) days")
+        }
+    }
+
     let categoryName: String
     let time: String
     let amount: String
@@ -432,6 +475,9 @@ private struct TransactionRow: View {
     let onTap: () -> Void
     let onEdit: () -> Void
     let onDelete: () -> Void
+    /// Only set for a recurring charge with an occurrence still outstanding.
+    var nextChargeDate: Date? = nil
+    var onMarkAsPaid: (() -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -502,7 +548,32 @@ private struct TransactionRow: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 12)
-                    .padding(.bottom, 10)
+                    .padding(.bottom, onMarkAsPaid == nil ? 10 : 0)
+
+                    if let onMarkAsPaid, let nextChargeDate {
+                        Button(action: onMarkAsPaid) {
+                            VStack(spacing: 2) {
+                                Label("Mark as paid", systemImage: "checkmark.circle")
+                                    .font(.system(size: 14, weight: .semibold))
+
+                                // Says which charge is being settled: paying
+                                // early is the normal case, and the date is
+                                // what makes clear it won't come round again.
+                                Text(Self.chargeDateLabel(for: nextChargeDate))
+                                    .font(.system(size: 11))
+                                    .opacity(0.85)
+                            }
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(Color.minus.primaryAction)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        .padding(.bottom, 10)
+                    }
                 }
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }

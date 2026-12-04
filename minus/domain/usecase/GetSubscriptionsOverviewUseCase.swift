@@ -8,11 +8,6 @@ import Foundation
 class GetSubscriptionsOverviewUseCase {
     /// How far ahead "due soon" reaches, matching Android.
     private static let dueSoonWindowDays = 7
-    /// Ceiling on the search for a charge's next unresolved occurrence. A year
-    /// is far past any real cycle, and it keeps the walk bounded when every
-    /// occurrence in sight has already been resolved.
-    private static let nextChargeHorizonDays = 370
-
     private let transactionRepository: TransactionRepository
     private let periodRepository: PeriodRepository
     private let occurrenceRepository: RecurrentOccurrenceRepository
@@ -182,13 +177,11 @@ class GetSubscriptionsOverviewUseCase {
         today: Date,
         calendar: Calendar
     ) -> Date? {
-        guard let horizon = calendar.date(
-            byAdding: .day, value: Self.nextChargeHorizonDays, to: today
-        ) else { return nil }
-
-        let days = resolved[transaction.clientGeneratedId] ?? [:]
-        return RecurringExpenseCalculator
-            .chargeDates(for: transaction, from: today, through: horizon, calendar: calendar)
-            .first { days[$0] == nil }
+        RecurringExpenseCalculator.nextUnresolvedChargeDate(
+            for: transaction,
+            resolvedDays: resolved.mapValues { Set($0.keys) },
+            today: today,
+            calendar: calendar
+        )
     }
 }

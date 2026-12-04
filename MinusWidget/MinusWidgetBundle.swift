@@ -15,8 +15,10 @@ struct MinusWidgetBundle: WidgetBundle {
         SpendingHeatmapWidget()
         MonthlySpendingCompactWidget()
         DaysCountdownWidget()
-        MinusWidgetControl()
-        MinusWidgetLiveActivity()
+        // MinusWidgetControl and MinusWidgetLiveActivity are still the Xcode
+        // templates — a "Start Timer" toggle and a "Hello <emoji>" activity
+        // pointing at apple.com. Registering them would ship both to users.
+        // Their files are left in place for whoever implements them.
     }
 }
 

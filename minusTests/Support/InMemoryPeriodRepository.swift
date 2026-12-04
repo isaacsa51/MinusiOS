@@ -45,7 +45,11 @@ final class InMemoryPeriodRepository: PeriodRepository {
             periodType: existing.periodType,
             daysInPeriod: existing.daysInPeriod,
             carryOverAmount: existing.carryOverAmount,
-            externalId: existing.externalId
+            externalId: existing.externalId,
+            // Dropping these would make the double quietly lose the daily mode
+            // on every close, hiding a real bug rather than catching one.
+            dailyMode: existing.dailyMode,
+            surplusDecisions: existing.surplusDecisions
         )
     }
 }

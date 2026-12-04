@@ -7,6 +7,9 @@ import Testing
 import Foundation
 @testable import minus
 
+// `Category` is qualified throughout: the Testing module exports one too,
+// so the bare name is ambiguous inside the test target.
+
 struct CategorySuggestionRankerTests {
     private let calendar = Calendar.current
 
@@ -14,8 +17,8 @@ struct CategorySuggestionRankerTests {
         calendar.date(from: DateComponents(year: 2026, month: 6, day: 15, hour: hour))!
     }
 
-    private func category(_ name: String) -> Category {
-        Category(id: UUID(), name: name, createdAt: Date())
+    private func category(_ name: String) -> minus.Category {
+        minus.Category(id: UUID(), name: name, createdAt: Date())
     }
 
     private func spend(
