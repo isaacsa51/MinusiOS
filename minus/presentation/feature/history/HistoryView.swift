@@ -313,6 +313,8 @@ struct HistoryView: View {
                                     deleteTransaction(id: tx.id)
                                 },
                                 nextChargeDate: viewModel?.nextChargeDates[tx.id],
+                                recurrenceEndDate: tx.recurrentEndDate,
+                                isRecurrent: tx.recurrentFrequency != nil,
                                 onMarkAsPaid: markAsPaidAction(for: tx)
                             )
 
@@ -405,6 +407,8 @@ struct HistoryView: View {
                         deleteTransaction(id: tx.id)
                     },
                     nextChargeDate: viewModel?.nextChargeDates[tx.id],
+                    recurrenceEndDate: tx.recurrentEndDate,
+                    isRecurrent: tx.recurrentFrequency != nil,
                     onMarkAsPaid: markAsPaidAction(for: tx)
                 )
 
@@ -449,21 +453,41 @@ struct HistoryView: View {
 }
 
 private struct TransactionRow: View {
-    /// "Due today" reads better than today's date, and "due in 2 days" is the
-    /// case the button exists for.
-    static func chargeDateLabel(for date: Date) -> String {
+    /// What a recurring charge's state reads as.
+    ///
+    /// A charge past its end date has no occurrence left, which is why no
+    /// button appears for it — so it says so outright instead of leaving the
+    /// row looking broken.
+    static func recurrenceStatus(nextChargeDate: Date?, endDate: Date?) -> String {
         let calendar = Calendar.current
+
+        guard let nextChargeDate else {
+            guard let endDate else { return String(localized: "No charges left") }
+            return String(localized: "Ended \(Self.shortDateFormatter.string(from: endDate))")
+        }
+
         let days = calendar.dateComponents(
-            [.day], from: calendar.startOfDay(for: Date()), to: calendar.startOfDay(for: date)
+            [.day],
+            from: calendar.startOfDay(for: Date()),
+            to: calendar.startOfDay(for: nextChargeDate)
         ).day ?? 0
 
         switch days {
         case ..<0: return String(localized: "Overdue")
-        case 0: return String(localized: "Due today")
-        case 1: return String(localized: "Due tomorrow")
-        default: return String(localized: "Due in \(days) days")
+        case 0: return String(localized: "Today")
+        case 1: return String(localized: "Tomorrow")
+        default:
+            return String(
+                localized: "\(Self.shortDateFormatter.string(from: nextChargeDate)) · in \(days) days"
+            )
         }
     }
+
+    private static let shortDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate("d MMM")
+        return f
+    }()
 
     let categoryName: String
     let time: String
@@ -477,6 +501,10 @@ private struct TransactionRow: View {
     let onDelete: () -> Void
     /// Only set for a recurring charge with an occurrence still outstanding.
     var nextChargeDate: Date? = nil
+    /// Set for any recurring charge, so a finished one can say so rather than
+    /// just showing no button.
+    var recurrenceEndDate: Date? = nil
+    var isRecurrent: Bool = false
     var onMarkAsPaid: (() -> Void)? = nil
 
     var body: some View {
@@ -519,6 +547,16 @@ private struct TransactionRow: View {
                         if let extraNote, !extraNote.isEmpty {
                             DetailInfoRow(label: "Note", value: extraNote)
                         }
+
+                        if isRecurrent {
+                            DetailInfoRow(
+                                label: "Next charge",
+                                value: Self.recurrenceStatus(
+                                    nextChargeDate: nextChargeDate,
+                                    endDate: recurrenceEndDate
+                                )
+                            )
+                        }
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 10)
@@ -550,20 +588,11 @@ private struct TransactionRow: View {
                     .padding(.top, 12)
                     .padding(.bottom, onMarkAsPaid == nil ? 10 : 0)
 
-                    if let onMarkAsPaid, let nextChargeDate {
+                    if let onMarkAsPaid, nextChargeDate != nil {
                         Button(action: onMarkAsPaid) {
-                            VStack(spacing: 2) {
-                                Label("Mark as paid", systemImage: "checkmark.circle")
-                                    .font(.system(size: 14, weight: .semibold))
-
-                                // Says which charge is being settled: paying
-                                // early is the normal case, and the date is
-                                // what makes clear it won't come round again.
-                                Text(Self.chargeDateLabel(for: nextChargeDate))
-                                    .font(.system(size: 11))
-                                    .opacity(0.85)
-                            }
-                            .foregroundStyle(.white)
+                            Label("Mark as paid", systemImage: "checkmark.circle")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
                             .background(Color.minus.primaryAction)
