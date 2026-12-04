@@ -20,6 +20,7 @@ struct HistoryView: View {
     @State private var showPastPeriods = false
     @State private var collapsedDates: Set<String> = []
     @State private var didCollapseMonthDays = false
+    @State private var isShowingFilters = false
 
     private var activePeriodId: UUID? { activePeriod?.id }
 
@@ -134,6 +135,9 @@ struct HistoryView: View {
     }()
 
     var body: some View {
+        VStack(spacing: 0) {
+            searchBar
+
         ScrollView {
             if transactions.isEmpty {
                 Text("No transactions yet")
@@ -142,7 +146,9 @@ struct HistoryView: View {
                     .padding(.top, 40)
             } else {
                 LazyVStack(spacing: 0, pinnedViews: .sectionHeaders) {
-                    if isOpenPeriod {
+                    if viewModel?.isFiltering == true {
+                        searchResults
+                    } else if isOpenPeriod {
                         monthSections
                     } else {
                         periodSections
@@ -150,7 +156,13 @@ struct HistoryView: View {
                 }
             }
         }
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .sheet(isPresented: $isShowingFilters) {
+            if let viewModel {
+                HistoryFilterSheet(viewModel: viewModel)
+            }
+        }
         .task {
             guard viewModel == nil else { return }
             let vm = HistoryViewModel(
@@ -173,6 +185,114 @@ struct HistoryView: View {
             Button("OK") { viewModel?.errorMessage = nil }
         } message: {
             Text(viewModel?.errorMessage ?? "")
+        }
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Color.minus.textSecondary)
+
+                TextField(
+                    "Search",
+                    text: Binding(
+                        get: { viewModel?.searchText ?? "" },
+                        set: { viewModel?.searchText = $0 }
+                    )
+                )
+                .font(.system(size: 15))
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .submitLabel(.search)
+
+                if viewModel?.searchText.isEmpty == false {
+                    Button {
+                        viewModel?.searchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 14))
+                            .foregroundStyle(Color.minus.textSecondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(Color.minus.surface)
+            .clipShape(Capsule())
+
+            Button {
+                isShowingFilters = true
+            } label: {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: "line.3.horizontal.decrease.circle")
+                        .font(.system(size: 20))
+                        .foregroundStyle(
+                            (viewModel?.activeFilter.activeFilterCount ?? 0) > 0
+                                ? Color.minus.primaryAction
+                                : Color.minus.textSecondary
+                        )
+
+                    // A count rather than a dot: three filters on and one on
+                    // look the same otherwise, and that is when people forget
+                    // why the list looks short.
+                    if let count = viewModel?.activeFilter.activeFilterCount, count > 0 {
+                        Text("\(count)")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 14, height: 14)
+                            .background(Color.minus.primaryAction)
+                            .clipShape(Circle())
+                            .offset(x: 5, y: -4)
+                    }
+                }
+                .frame(width: 32, height: 32)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Filters")
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+    }
+
+    /// A flat list of what matched, newest first. The period sections don't
+    /// apply to a search: "recurring outside period" has no meaning once the
+    /// list is a set of matches.
+    @ViewBuilder
+    private var searchResults: some View {
+        let matches = viewModel?.matchingTransactions ?? []
+
+        if matches.isEmpty {
+            VStack(spacing: 8) {
+                Text("Nothing matches")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Color.minus.textPrimary)
+                Button("Clear search and filters") { viewModel?.clearFilters() }
+                    .font(.system(size: 14))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 50)
+        } else {
+            HStack {
+                Text(matches.count == 1
+                     ? String(localized: "1 match")
+                     : String(localized: "\(matches.count) matches"))
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color.minus.textSecondary)
+                Spacer()
+                Text(formatAmount(matches.reduce(Decimal.zero) { total, tx in
+                    tx.isIncome ? total - tx.amount : total + tx.amount
+                }))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.minus.textPrimary)
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 8)
+
+            transactionSections(for: groupTransactions(matches), sectionId: "search")
         }
     }
 

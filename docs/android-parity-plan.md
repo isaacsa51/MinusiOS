@@ -608,7 +608,7 @@ hardcodeados en español; ahora pasa por `String(localized:)`.
 
 ---
 
-## Fase 8 — Historial: búsqueda y filtros
+## Fase 8 — Historial: búsqueda y filtros ✅
 
 `presentation/ui/history/HistorySearch.kt` (436 líneas) ·
 `presentation/ui/history/sections/HistoryFilterSheet.kt`
@@ -618,7 +618,24 @@ en categorías, frases entre comillas, rangos de fecha (fechas parciales, orden
 numérico de fecha según locale, nombres de mes, comparaciones), filtros de monto
 con operador (`>100`), y tokens libres; luego hace match y resalta coincidencias.
 
-Portarlo completo es desproporcionado. Alcance razonable para un v1 en iOS:
+Implementada el 2026-12-04 con el alcance recortado. Decisiones:
+
+- **Lo que el parser no entiende se queda como texto**, así que una consulta
+  rara sigue encontrando cosas en vez de fallar. Es lo que hace aceptable
+  recortar frente a Android: no entender `31 dic` solo busca "31" y "dic".
+- **Un número suelto es texto, no un monto.** Aparece mucho más a menudo en
+  una nota que como comparación; hay que escribir `>100`.
+- El texto ignora acentos y mayúsculas (`cafe` encuentra `café`).
+- Buscar cambia el layout a una **lista plana** con conteo y total: las
+  secciones de periodo no significan nada sobre un conjunto de coincidencias.
+- Elegir dos tipos a la vez significa **cualquiera de los dos**, no ambos a la
+  vez — el fallo que daría un `allSatisfy` ingenuo.
+- El contador del botón de filtros **no cuenta el texto escrito**, que ya está
+  a la vista; y es un número, no un punto, porque tres filtros y uno se ven
+  igual con un punto.
+- Caja de búsqueda y sheet van por separado: limpiar una no borra la otra.
+
+Alcance original:
 
 1. Texto libre sobre categoría y nota
 2. Comparación de monto (`>100`, `<50`)
@@ -689,7 +706,8 @@ Fase 4           límites por categoría              ← hecho
 Fase 5           split de gasto y ranking           ← hecho
 Fase 6           onboarding y tutoriales           ← hecho
 Fase 7           pantallas de soporte               ← hecho (changelog pospuesto)
-Fase 8           búsqueda en historial              ← siguiente
+Fase 8           búsqueda en historial              ← hecho
+Fase 9           OCR de recibos                     ← siguiente
 Fase 6           onboarding y tutoriales
 Fase 7           pantallas de soporte
 Fase 8           búsqueda en historial (alcance recortado)

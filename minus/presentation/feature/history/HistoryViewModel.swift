@@ -14,6 +14,40 @@ class HistoryViewModel {
     private(set) var nextChargeDates: [UUID: Date] = [:]
     var errorMessage: String?
 
+    /// What's in the search box.
+    var searchText = ""
+    /// What the filter sheet has narrowed to. Kept apart from the text so
+    /// clearing one doesn't silently clear the other.
+    var sheetFilter = HistoryFilter()
+
+    /// Both halves combined, which is what the list consults.
+    var activeFilter: HistoryFilter {
+        var combined = HistorySearchParser.parse(searchText)
+        combined.dateRange = sheetFilter.dateRange
+        combined.kinds = sheetFilter.kinds
+        combined.categories = sheetFilter.categories
+        return combined
+    }
+
+    var isFiltering: Bool { !activeFilter.isEmpty }
+
+    /// The rows that survive the filter, newest first.
+    var matchingTransactions: [Transaction] {
+        let filter = activeFilter
+        guard !filter.isEmpty else { return transactions }
+        return transactions.filter { filter.matches($0) }
+    }
+
+    /// Every category that appears in the history, for the sheet to offer.
+    var availableCategories: [String] {
+        Array(Set(transactions.compactMap(\.categoryName).filter { !$0.isEmpty })).sorted()
+    }
+
+    func clearFilters() {
+        searchText = ""
+        sheetFilter = HistoryFilter()
+    }
+
     private let transactionRepository: TransactionRepository
     private let occurrenceRepository: RecurrentOccurrenceRepository
     private let deleteTransactionUseCase: DeleteTransactionUseCase
