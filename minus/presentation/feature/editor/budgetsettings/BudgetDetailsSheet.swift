@@ -33,20 +33,26 @@ struct BudgetDetailsSheet: View {
                     // balance, so the picker would be a choice with no effect.
                     if viewModel.activePeriod?.periodType != .open {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text(String(localized: "How do you want to split your budget?"))
-                            .font(.subheadline)
-                            .foregroundStyle(Color.minus.textSecondary)
-                            .padding(.horizontal, 4)
+                        // A period too short for a window gets no segment for
+                        // it, and with a single window left there is nothing to
+                        // choose — the question and the picker both go, leaving
+                        // just the amount below.
+                        if viewModel.availableSplitModes.count > 1 {
+                            Text(String(localized: "How do you want to split your budget?"))
+                                .font(.subheadline)
+                                .foregroundStyle(Color.minus.textSecondary)
+                                .padding(.horizontal, 4)
 
-                        Picker(String(localized: "Split budget"), selection: Binding(
-                            get: { viewModel.selectedSplitMode },
-                            set: { viewModel.updateSplitMode($0) }
-                        )) {
-                            ForEach(BudgetPeriod.pillWindows, id: \.self) { period in
-                                Text(period.displayTitle).tag(period)
+                            Picker(String(localized: "Split budget"), selection: Binding(
+                                get: { viewModel.selectedSplitMode },
+                                set: { viewModel.updateSplitMode($0) }
+                            )) {
+                                ForEach(viewModel.availableSplitModes, id: \.self) { period in
+                                    Text(period.displayTitle).tag(period)
+                                }
                             }
+                            .pickerStyle(.segmented)
                         }
-                        .pickerStyle(.segmented)
 
                         PeriodCard(
                             title: viewModel.selectedSplitMode.displayTitle,

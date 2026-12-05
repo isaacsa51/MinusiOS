@@ -184,3 +184,47 @@ struct PeriodKeyTests {
         #expect(!BudgetPeriod.pillWindows.contains(.open))
     }
 }
+
+struct BudgetPeriodWindowsTests {
+    @Test func shortPeriodOffersOnlyDaily() {
+        #expect(BudgetPeriod.windows(forDays: 1) == [.daily])
+        #expect(BudgetPeriod.windows(forDays: 6) == [.daily])
+    }
+
+    @Test func weekLongPeriodStopsAtWeekly() {
+        // The crux: a seven-day budget must not offer biweekly or monthly —
+        // both would be clamped to seven days and print the same amount.
+        #expect(BudgetPeriod.windows(forDays: 7) == [.daily, .weekly])
+        #expect(BudgetPeriod.windows(forDays: 13) == [.daily, .weekly])
+    }
+
+    @Test func fortnightAddsBiweekly() {
+        #expect(BudgetPeriod.windows(forDays: 14) == [.daily, .weekly, .biweekly])
+        #expect(BudgetPeriod.windows(forDays: 29) == [.daily, .weekly, .biweekly])
+    }
+
+    @Test func monthAddsMonthly() {
+        #expect(BudgetPeriod.windows(forDays: 30) == [.daily, .weekly, .biweekly, .monthly])
+        #expect(BudgetPeriod.windows(forDays: 31) == [.daily, .weekly, .biweekly, .monthly])
+    }
+
+    @Test func everyOfferedWindowFitsThePeriod() {
+        // Each offered window must cover a distinct number of days once
+        // `windowDays(for:)` clamps it, which is the whole point of the filter.
+        for days in 1...45 {
+            let period = PeriodKey(
+                id: UUID(),
+                startDate: Date(timeIntervalSince1970: 0),
+                endDate: nil,
+                mappingNode: .activeBucket,
+                totalBudget: 500,
+                currency: "USD",
+                remainingStrategy: .SPLIT_EQUALLY,
+                periodType: .monthly,
+                daysInPeriod: days
+            )
+            let spans = BudgetPeriod.windows(forDays: days).map { period.windowDays(for: $0) }
+            #expect(spans == Array(Set(spans)).sorted(), "duplicate window span for \(days) days")
+        }
+    }
+}

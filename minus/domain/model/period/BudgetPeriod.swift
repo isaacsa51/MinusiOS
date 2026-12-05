@@ -19,6 +19,19 @@ enum BudgetPeriod: String, CaseIterable {
     /// the shape of the budget, not a window, and an open budget shows its
     /// whole balance rather than letting the user pick.
     static var pillWindows: [BudgetPeriod] { allCases.filter { $0 != .open } }
+
+    /// The windows a period of `days` can actually split into. A window longer
+    /// than the period itself is clamped to the period by
+    /// `PeriodKey.windowDays(for:)`, so offering it would show the same number
+    /// twice under two different names — a seven-day budget has no fortnight
+    /// and no month. Thresholds match Android's `availablePeriodsFor`.
+    static func windows(forDays days: Int) -> [BudgetPeriod] {
+        var windows: [BudgetPeriod] = [.daily]
+        if days >= 7 { windows.append(.weekly) }
+        if days >= 14 { windows.append(.biweekly) }
+        if days >= 30 { windows.append(.monthly) }
+        return windows
+    }
 }
 
 /// What happens to money left over when a period *ends*.

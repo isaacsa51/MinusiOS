@@ -41,7 +41,19 @@ class BudgetPeriodViewModel {
     /// shows its balance, so a choice persisted while a fixed period was
     /// active is ignored — the same rule as Android's `resolveViewPeriod`.
     var selectedSplitMode: BudgetPeriod {
-        activePeriod?.periodType == .open ? .open : storedSplitMode
+        if activePeriod?.periodType == .open { return .open }
+        let available = availableSplitModes
+        // A window the current period can't split into would read the same as
+        // the whole period, so a choice persisted while a longer period was
+        // active falls back to the longest window that still fits.
+        return available.contains(storedSplitMode) ? storedSplitMode : (available.first ?? .daily)
+    }
+
+    /// The windows the picker offers for the active period. Without a period
+    /// there is nothing to split, so only `daily` is left standing.
+    var availableSplitModes: [BudgetPeriod] {
+        guard let period = activePeriod, period.periodType != .open else { return [.daily] }
+        return BudgetPeriod.windows(forDays: max(1, period.daysInPeriod))
     }
     private(set) var spentInSplit: Decimal = 0
     private(set) var spentInPeriod: Decimal = 0
