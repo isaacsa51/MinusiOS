@@ -116,6 +116,13 @@ Checklist de lo que App Store Connect exige y que no depende del código:
 - [ ] **Registro de la app en App Store Connect**: *My Apps ▸ +* ▸ iOS ▸ nombre,
       idioma primario, el bundle ID de arriba y un SKU cualquiera. El build no se
       puede asociar a nada si la app no existe primero.
+
+      Ese **Name** (30 caracteres, único en toda la tienda) es solo el título de
+      la ficha, y no tiene que coincidir con el nombre bajo el ícono: ése es
+      `INFOPLIST_KEY_CFBundleDisplayName`, que vale `Minus` y no exige ser
+      único. "Minus" y "Menos" ya están tomados o reservados, así que el Name va
+      con descriptor — `Minus — Daily Budget` y similares. Crear la ficha
+      reserva el nombre, así que regístralo en cuanto encuentres uno libre.
 - [ ] **App Privacy** respondido (*App Store Connect ▸ App Privacy*): la app no
       recolecta datos — todo vive en el store local y en el app group. Responder
       "No" a recolección de datos es obligatorio para poder enviar a revisión.
