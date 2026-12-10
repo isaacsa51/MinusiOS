@@ -535,29 +535,10 @@ Los tutoriales son overlays con flags independientes por pantalla:
 
 ---
 
-## Fase 7 — Pantallas de soporte ✅ (salvo changelog)
+## Fase 7 — Pantallas de soporte ✅
 
 Poca lógica, valor real. Van juntas porque comparten el patrón "ruta nueva +
 preferencia persistida".
-
-### Changelog (gate + historial)
-
-`domain/usecase/ChangelogTriggerEvaluator.kt`
-
-```
-currentVersionCode <= 0      -> Skip  (defensivo)
-latestRelease == nil         -> Skip
-lastSeen = lastSeenVersionCode ?? 0
-current > lastSeen           -> Show(latest)  y persistir lastSeen
-si no                        -> Skip
-```
-
-El `?? 0` es deliberado: hace que el gate arranque en el primer lanzamiento de
-una build con changelog, incluso si se actualizó desde una versión anterior al
-gate. Sin eso nunca escribe `lastSeen` y se queda callado para siempre. En iOS
-el equivalente de `versionCode` es `CFBundleVersion` como entero.
-
-Incluye además pantalla de historial de versiones y visor de media.
 
 ### Appearance ✅
 
@@ -582,7 +563,6 @@ hardcodeados en español; ahora pasa por `String(localized:)`.
 
 ### Feature Lab, Bug Report, CSV Sync Guide, Widget Gallery
 
-- **Changelog** — pospuesto a petición del usuario (2026-12-04).
 - **Feature Lab** ✅ — solo lleva banderas que hacen algo: orden invertido del
   historial (implementado) y reactivar las pistas. Los cinco flags de Android
   que iOS no implementa quedan fuera: interruptores que no mueven nada enseñan
@@ -646,42 +626,16 @@ la opción de invertir el orden de la lista (`invertHistoryListEnabled`).
 
 ---
 
-## Fase 9 — OCR de recibos
+## Descartado
 
-`domain/receipt/ReceiptParser.kt` · `presentation/ui/editor/receipt/`
+Estaban planeadas y se decidió no implementarlas (2026-12-06):
 
-Android usa ML Kit; en iOS el equivalente es **VisionKit**
-(`DataScannerViewController`) o `VNRecognizeTextRequest`. El reconocimiento de
-texto cambia; **el parser es lógica pura y se porta tal cual**, y es la parte
-valiosa.
+- **Changelog** — el gate de "primera vez en esta build" y la pantalla de
+  historial de versiones. Era la última pieza de la fase 7.
+- **OCR de recibos** — era la fase 9: escanear un recibo con
+  `VNRecognizeTextRequest` y sacar total y comercio con el parser de Android.
 
-### Encontrar el total
-
-1. Normaliza a dígitos ASCII y parte en líneas no vacías
-2. Busca líneas "de total" por vocabulario, **excluyendo** subtotal y pago
-3. Toma los montos de esa línea; si no tiene, los de la línea siguiente
-   (siempre que no sea subtotal/pago/impuesto/conteo)
-4. Si no hubo ninguna, cae a todas las líneas elegibles, **prefiriendo las que
-   traen símbolo de moneda**
-5. Del conjunto de candidatos, toma el **máximo positivo**
-
-### Reparación de errores de OCR
-
-Antes de buscar montos:
-
-```
-O, o            -> 0   (junto a un dígito)
-I, l, |         -> 1   (junto a un dígito)
-S               -> 5   (después de un dígito)
-B               -> 8   (después de un dígito)
-"12 . 50"       -> "12.50"  (colapsa decimales espaciados)
-```
-
-### Comercio
-
-Primera de las **6 primeras líneas** que cumpla: peso de letras >= 3, más de la
-mitad de los caracteres son letras, no es ruido conocido, y no contiene montos.
-Se trunca a 40 caracteres.
+No son huecos de parity por resolver: son funciones que esta app no lleva.
 
 ---
 
@@ -690,9 +644,9 @@ Se trunca a 40 caracteres.
 **Notification Scan** (`presentation/ui/settings/features/NotificationScanScreen.kt`,
 `domain/notification/ExpenseNotificationParser.kt`) lee las notificaciones de
 apps bancarias para proponer gastos. iOS no expone las notificaciones de otras
-apps a una app de terceros; no hay equivalente. El `ExpenseNotificationParser`
-sí se reusa parcialmente dentro del OCR de recibos (fase 9), así que la lógica
-de normalización de montos no se pierde.
+apps a una app de terceros; no hay equivalente, y no hay nada que rescatar: su
+`ExpenseNotificationParser` solo tenía sentido alimentando el OCR de recibos,
+que queda descartado.
 
 ---
 
@@ -704,14 +658,9 @@ Fase 1 + 2       Subscriptions y marcar pagado      ← hecho
 Fase 3           bolsillos de ahorro                ← hecho
 Fase 4           límites por categoría              ← hecho
 Fase 5           split de gasto y ranking           ← hecho
-Fase 6           onboarding y tutoriales           ← hecho
-Fase 7           pantallas de soporte               ← hecho (changelog pospuesto)
-Fase 8           búsqueda en historial              ← hecho
-Fase 9           OCR de recibos                     ← siguiente
-Fase 6           onboarding y tutoriales
-Fase 7           pantallas de soporte
-Fase 8           búsqueda en historial (alcance recortado)
-Fase 9           OCR de recibos
+Fase 6           onboarding y tutoriales            ← hecho
+Fase 7           pantallas de soporte               ← hecho
+Fase 8           búsqueda en historial              ← hecho (última)
 ```
 
 Las fases 1-2 y 3 no se tocan entre sí salvo por 0.4, y 4-5 solo comparten 0.3,

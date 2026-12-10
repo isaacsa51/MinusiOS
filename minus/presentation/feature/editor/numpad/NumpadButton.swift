@@ -29,6 +29,10 @@ struct NumpadButton: View {
     let action: () -> Void
     var onLongPress: (() -> Void)? = nil
 
+    /// Bumped on every press so `minusTapFeedback` fires again even when the
+    /// same key is hit twice in a row.
+    @State private var taps = 0
+
     var body: some View {
         if isTall {
             buttonContent
@@ -38,7 +42,10 @@ struct NumpadButton: View {
     }
 
     private var buttonContent: some View {
-        Button(action: action) {
+        Button {
+            taps += 1
+            action()
+        } label: {
             Group {
                 if let icon = icon {
                     Image(systemName: icon)
@@ -50,14 +57,28 @@ struct NumpadButton: View {
             }
             .foregroundStyle(buttonForegroundColor)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(buttonBackgroundColor)
-            .clipShape(Capsule())
+            .minusGlassEffect(tint: buttonBackgroundColor.opacity(tintOpacity), in: Capsule())
         }
-        .background(Color.minus.background)
+        // The glass is clipped to the capsule, so the hit area follows it too
+        // instead of the square the solid background used to cover.
+        .contentShape(Capsule())
+        .minusTapFeedback(trigger: taps)
         .simultaneousGesture(
             LongPressGesture(minimumDuration: 0.5)
                 .onEnded { _ in onLongPress?() }
         )
+    }
+
+    /// How much of the key's own colour sits on top of the glass. Numbers and
+    /// actions match the budget pill; operators keep a stronger tint so they
+    /// stay the prominent keys now that the opaque fill is gone.
+    private var tintOpacity: Double {
+        switch type {
+        case .number, .action:
+            return 0.15
+        case .op:
+            return 0.35
+        }
     }
 
     private var buttonBackgroundColor: Color {

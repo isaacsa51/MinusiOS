@@ -61,7 +61,7 @@ struct BudgetPillView: View {
             }
         }
         .frame(height: subtitle == nil ? 44 : 56)
-        .glassEffect(.regular.tint(pillColor.opacity(0.15)).interactive(), in: Capsule())
+        .minusGlassEffect(tint: pillColor.opacity(0.15), in: Capsule())
         .animation(.easeInOut(duration: 0.3), value: progress)
     }
 }

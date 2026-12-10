@@ -26,6 +26,9 @@ struct EditorView: View {
     @AppStorage("useTransactionNotes") private var useTransactionNotes = false
     @State private var showCreditCardCutoffPrompt = false
     @State private var creditCardCutoffDayInput = ""
+    /// Bumped by every tap in the pill row so `minusTapFeedback` fires again
+    /// on repeated taps of the same control.
+    @State private var pillRowTaps = 0
 
     private var showUnusedBudgetPrompt: Bool {
         budgetVM?.hasPendingSurplusDecision == true && isFlashingUnusedBudget && !isChoosingSurplus
@@ -47,6 +50,7 @@ struct EditorView: View {
                     HStack(spacing: 12) {
                         if viewModel.isEditing {
                             Button {
+                                pillRowTaps += 1
                                 withAnimation(.easeInOut(duration: 0.2)) {
                                     viewModel.clearAll()
                                 }
@@ -73,6 +77,7 @@ struct EditorView: View {
                                 ? "will be added"
                                 : "will be subtracted"
                             Button {
+                                pillRowTaps += 1
                                 withAnimation(.easeInOut(duration: 0.2)) {
                                     viewModel.clearAll()
                                 }
@@ -114,6 +119,7 @@ struct EditorView: View {
                             // action when the finger lifts after a long hold,
                             // which would open both sheets at once.
                             .onTapGesture {
+                                pillRowTaps += 1
                                 if budgetVM?.hasPendingSurplusDecision == true {
                                     withAnimation(.easeInOut(duration: 0.25)) { isChoosingSurplus = true }
                                 } else {
@@ -139,6 +145,7 @@ struct EditorView: View {
                                 HStack(spacing: 4) {
                                     if useCreditCardPayments {
                                         Button {
+                                            pillRowTaps += 1
                                             withAnimation(.easeInOut(duration: 0.2)) {
                                                 viewModel.isCreditCardCharge.toggle()
                                             }
@@ -161,6 +168,7 @@ struct EditorView: View {
                                     }
 
                                     Button {
+                                        pillRowTaps += 1
                                         withAnimation(.easeInOut(duration: 0.2)) {
                                             viewModel.isRecurring.toggle()
                                             if viewModel.isRecurring {
@@ -183,6 +191,7 @@ struct EditorView: View {
                             } else {
                                 HStack(spacing: 12) {
                                     Button(action: {
+                                        pillRowTaps += 1
                                         router.navigate(to: .analytics(periodId: nil))
                                     }) {
                                         Image(systemName: "chart.line.uptrend.xyaxis")
@@ -193,6 +202,7 @@ struct EditorView: View {
                                     .accessibilityLabel("Analytics")
 
                                     Button(action: {
+                                        pillRowTaps += 1
                                         router.navigate(to: .subscriptions)
                                     }) {
                                         Image(systemName: "repeat")
@@ -203,6 +213,7 @@ struct EditorView: View {
                                     .accessibilityLabel("Subscriptions")
 
                                     Button(action: {
+                                        pillRowTaps += 1
                                         router.navigate(to: .settings)
                                     }) {
                                         Image(systemName: "gearshape")
@@ -337,6 +348,7 @@ struct EditorView: View {
         .sensoryFeedback(trigger: isShowingBudgetFormulaSheet) { _, isPresented in
             isPresented ? .impact(weight: .medium) : nil
         }
+        .minusTapFeedback(trigger: pillRowTaps)
         .task(id: budgetVM?.hasPendingSurplusDecision) {
             guard budgetVM?.hasPendingSurplusDecision == true else {
                 isFlashingUnusedBudget = false

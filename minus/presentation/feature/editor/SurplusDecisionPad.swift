@@ -13,6 +13,10 @@ struct SurplusDecisionPad: View {
     let onCarry: () -> Void
     let onCancel: () -> Void
 
+    /// Bumped on every press so `minusTapFeedback` fires again even when the
+    /// same button is hit twice in a row.
+    @State private var taps = 0
+
     var body: some View {
         VStack(spacing: 14) {
             VStack(spacing: 2) {
@@ -41,7 +45,10 @@ struct SurplusDecisionPad: View {
                 action: onCarry
             )
 
-            Button(action: onCancel) {
+            Button {
+                taps += 1
+                onCancel()
+            } label: {
                 Text(String(localized: "Decide later"))
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(Color.minus.textSecondary)
@@ -51,6 +58,7 @@ struct SurplusDecisionPad: View {
         }
         .padding(.horizontal, 20)
         .padding(.bottom, 20)
+        .minusTapFeedback(trigger: taps)
     }
 
     private func choice(
@@ -59,7 +67,10 @@ struct SurplusDecisionPad: View {
         icon: String,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        Button {
+            taps += 1
+            action()
+        } label: {
             HStack(spacing: 14) {
                 Image(systemName: icon)
                     .font(.system(size: 18, weight: .semibold))

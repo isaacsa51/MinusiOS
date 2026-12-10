@@ -1,0 +1,28 @@
+//
+//  Version.xcconfig
+//  minus
+//
+//  Single source of truth for the app version. Every target (minus,
+//  MinusWidgetExtension, minusTests) inherits MARKETING_VERSION and
+//  CURRENT_PROJECT_VERSION from here, so cutting a release is a one-line edit
+//  instead of six build settings that can drift apart.
+//
+//  APP_VERSION -> CFBundleShortVersionString. The version users see on the App
+//                 Store (x.y.z). Must go up for every public release. App Store
+//                 Connect refuses a build whose version is already released.
+//
+//  APP_BUILD   -> CFBundleVersion. The build number. Must go up for EVERY
+//                 upload, even when APP_VERSION doesn't change: two uploads
+//                 with the same version+build are rejected. Reset it to 1 when
+//                 APP_VERSION changes if you like; keeping it monotonic across
+//                 versions also works.
+//
+//  Bump it with Scripts/bump-version.sh (see docs/release-testflight.md).
+
+APP_VERSION = 1.0.0
+APP_BUILD = 1
+
+// The two settings Xcode and App Store Connect actually read. Don't edit these
+// — edit APP_VERSION / APP_BUILD above.
+MARKETING_VERSION = $(APP_VERSION)
+CURRENT_PROJECT_VERSION = $(APP_BUILD)

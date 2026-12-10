@@ -101,16 +101,12 @@ struct BugReportScreen: View {
         )
 
         static func gather(from dependencies: AppDependencies) async -> Diagnostics {
-            let bundle = Bundle.main
-            let version = bundle.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
-            let build = bundle.infoDictionary?["CFBundleVersion"] as? String ?? "?"
-
             let periods = (try? await dependencies.periodRepository.getAllPeriods()) ?? []
             let transactions = (try? await dependencies.transactionRepository.getAllTransactions()) ?? []
             let active = try? await dependencies.periodRepository.getActivePeriod()
 
             return Diagnostics(
-                appVersion: "\(version) (\(build))",
+                appVersion: AppVersion.displayName,
                 systemVersion: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)",
                 model: UIDevice.current.model,
                 periodCount: periods.count,
