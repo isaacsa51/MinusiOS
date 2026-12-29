@@ -410,7 +410,7 @@ struct HistoryView: View {
                         ForEach(group.transactions) { tx in
                             let rowId = "\(sectionId)-\(tx.id)"
                             TransactionRow(
-                                categoryName: tx.categoryName ?? (tx.isIncome ? "Income" : "Expense"),
+                                categoryName: tx.categoryName ?? (tx.isIncome ? String(localized: "Income") : String(localized: "Expense")),
                                 time: Self.timeFormatter.string(from: tx.createdAt),
                                 amount: formatAmount(tx.amount, isIncome: tx.isIncome),
                                 isIncome: tx.isIncome,
@@ -504,7 +504,7 @@ struct HistoryView: View {
             ForEach(items) { tx in
                 let rowId = "\(sectionId)-\(tx.id)"
                 TransactionRow(
-                    categoryName: tx.categoryName ?? (tx.isIncome ? "Income" : "Expense"),
+                    categoryName: tx.categoryName ?? (tx.isIncome ? String(localized: "Income") : String(localized: "Expense")),
                     time: Self.timeFormatter.string(from: tx.createdAt),
                     amount: formatAmount(tx.amount, isIncome: tx.isIncome),
                     isIncome: tx.isIncome,
@@ -731,7 +731,7 @@ private struct TransactionRow: View {
 }
 
 private struct DetailInfoRow: View {
-    let label: String
+    let label: LocalizedStringKey
     let value: String
 
     var body: some View {
@@ -803,7 +803,7 @@ private struct Squiggle: Shape {
 }
 
 private struct RecurringSectionHeader: View {
-    let title: String
+    let title: LocalizedStringKey
 
     var body: some View {
         HStack(spacing: 6) {

@@ -108,6 +108,10 @@ extension AnalyticsViewModel {
     }
 
     func dayNavigatorLabel(for date: Date) -> String {
+        // "Monday, May 3rd" is an English shape; other languages order it their own way.
+        guard Locale.current.language.languageCode == .english else {
+            return Self.fullDayFormatter.string(from: date)
+        }
         let day = Calendar.current.component(.day, from: date)
         let ordinalDay = Self.ordinalFormatter.string(from: NSNumber(value: day)) ?? "\(day)"
         return "\(Self.weekdayMonthFormatter.string(from: date)) \(ordinalDay)"
@@ -152,10 +156,15 @@ extension AnalyticsViewModel {
         return formatter
     }()
 
+    private static let fullDayFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("EEEEMMMMd")
+        return formatter
+    }()
+
     private static let shortDayFormatter: DateFormatter = {
         let formatter = DateFormatter()
-        formatter.dateFormat = "MMM d"
-        formatter.locale = Locale(identifier: "en_US")
+        formatter.setLocalizedDateFormatFromTemplate("MMMd")
         return formatter
     }()
 

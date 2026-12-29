@@ -71,7 +71,7 @@ enum ImportBackupError: LocalizedError, Equatable {
         case .emptyFile:
             return String(localized: "The selected file is empty.")
         case .missingHeader:
-            return String(localized: "The file doesn't look like a minus CSV backup.")
+            return String(localized: "The file doesn't look like a Minus CSV backup.")
         }
     }
 }

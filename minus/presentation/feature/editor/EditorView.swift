@@ -73,9 +73,9 @@ struct EditorView: View {
                             let pillColor = viewModel.transactionMode == .income
                                 ? Color.minus.success
                                 : Color.minus.primaryAction
-                            let verb = viewModel.transactionMode == .income
-                                ? "will be added"
-                                : "will be subtracted"
+                            let effect = viewModel.transactionMode == .income
+                                ? String(localized: "\(viewModel.amount) will be added")
+                                : String(localized: "\(viewModel.amount) will be subtracted")
                             Button {
                                 pillRowTaps += 1
                                 withAnimation(.easeInOut(duration: 0.2)) {
@@ -89,7 +89,7 @@ struct EditorView: View {
                                     progress: 0.0
                                 )
                                 .overlay {
-                                    Text("\(viewModel.amount) \(verb)")
+                                    Text(effect)
                                         .font(.system(size: 14, weight: .bold))
                                         .foregroundStyle(pillColor)
                                         .lineLimit(1)

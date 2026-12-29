@@ -9,7 +9,7 @@ import SwiftThemeKit
 struct MinMaxSpentCard: View {
     @Environment(\.appTheme) private var theme
 
-    let title: String
+    let title: LocalizedStringKey
     let value: String
     var subtitle: String? = nil
     var categoryLabel: String? = nil

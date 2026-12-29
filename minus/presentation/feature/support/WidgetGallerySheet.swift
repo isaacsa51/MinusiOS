@@ -15,7 +15,7 @@ struct WidgetGallerySheet: View {
         NavigationStack {
             List {
                 Section {
-                    Text("Touch and hold the Home Screen, tap Edit → Add Widget, then look for minus.")
+                    Text("Touch and hold the Home Screen, tap Edit → Add Widget, then look for Minus.")
                         .font(.system(size: 14))
                         .foregroundStyle(Color.minus.textSecondary)
                 }

@@ -78,8 +78,7 @@ struct AnalyticsView: View {
             return String(localized: "Analytics")
         }
         let formatter = DateFormatter()
-        formatter.dateFormat = "MMM d"
-        formatter.locale = Locale(identifier: "en_US")
+        formatter.setLocalizedDateFormatFromTemplate("MMMd")
         return "\(formatter.string(from: period.startDate)) – \(formatter.string(from: period.effectiveEndDate))"
     }
 
@@ -194,7 +193,7 @@ struct AnalyticsView: View {
                     Button {
                         withAnimation(.easeInOut(duration: 0.2)) { graphMode = mode }
                     } label: {
-                        Text(mode.rawValue)
+                        Text(LocalizedStringKey(mode.rawValue))
                             .font(.system(size: 16, weight: .medium))
                             .foregroundStyle(graphMode == mode ? Color.minus.textPrimary : Color.minus.textSecondary)
                             .frame(maxWidth: .infinity)
@@ -261,7 +260,7 @@ struct AnalyticsView: View {
                         pageIndex = viewModel.defaultPageIndex(for: mode, period: period)
                     }
                 } label: {
-                    Text(mode.rawValue)
+                    Text(LocalizedStringKey(mode.rawValue))
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(timeRangeMode == mode ? Color.minus.background : Color.minus.textSecondary)
                         .frame(maxWidth: .infinity)

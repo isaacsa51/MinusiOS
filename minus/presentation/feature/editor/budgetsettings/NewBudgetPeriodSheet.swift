@@ -130,15 +130,15 @@ struct NewBudgetPeriodSheet: View {
                     }
 
                     VStack(spacing: 0) {
-                        openPeriodRow
-
-                        Divider().padding(.leading, 64)
-
                         durationRow
 
-                        Divider().padding(.leading, 64)
+                        rowDivider
 
                         currencyRow
+
+                        rowDivider
+
+                        openPeriodRow
                     }
                     .background(Color.minus.surface)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -160,6 +160,14 @@ struct NewBudgetPeriodSheet: View {
             .padding(.horizontal, 20)
             .padding(.bottom, 16)
         }
+    }
+
+    /// The system `Divider` all but disappears on `surface` in dark mode.
+    private var rowDivider: some View {
+        Rectangle()
+            .fill(Color.minus.textSecondary.opacity(0.35))
+            .frame(height: 1)
+            .padding(.horizontal, 16)
     }
 
     private var openPeriodRow: some View {
@@ -196,25 +204,21 @@ struct NewBudgetPeriodSheet: View {
         HStack(spacing: 14) {
             rowIcon("calendar")
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text(viewModel.formIsOpenPeriod
                      ? String(localized: "Starts")
                      : String(localized: "Duration"))
                     .font(.system(size: 15))
                     .foregroundStyle(Color.minus.textSecondary)
 
-                HStack(spacing: 6) {
-                    DatePicker("", selection: $viewModel.formStartDate, displayedComponents: .date)
+                // Stacked: side by side they leave the chip no room on iPhone.
+                DatePicker(String(localized: "Starts"), selection: $viewModel.formStartDate, displayedComponents: .date)
+                    .labelsHidden()
+
+                // An open budget has no second date to pick.
+                if !viewModel.formIsOpenPeriod {
+                    DatePicker(String(localized: "Ends"), selection: $viewModel.formEndDate, displayedComponents: .date)
                         .labelsHidden()
-
-                    // An open budget has no second date to pick.
-                    if !viewModel.formIsOpenPeriod {
-                        Text(verbatim: "—")
-                            .foregroundStyle(Color.minus.textSecondary)
-
-                        DatePicker("", selection: $viewModel.formEndDate, displayedComponents: .date)
-                            .labelsHidden()
-                    }
                 }
             }
 
@@ -223,6 +227,8 @@ struct NewBudgetPeriodSheet: View {
             Text(durationChipText)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Color.minus.textPrimary)
+                .lineLimit(1)
+                .fixedSize()
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .background(Color.minus.primaryAction.opacity(0.25))

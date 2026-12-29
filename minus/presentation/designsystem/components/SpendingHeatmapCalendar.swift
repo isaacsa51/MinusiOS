@@ -15,19 +15,17 @@ struct SpendingHeatmapCalendar: View {
         return cal
     }()
 
-    private static let weekdaySymbols = ["S", "M", "T", "W", "T", "F", "S"]
+    private static let weekdaySymbols = DateFormatter().veryShortStandaloneWeekdaySymbols ?? []
 
     private static let monthFormatter: DateFormatter = {
         let formatter = DateFormatter()
-        formatter.dateFormat = "MMMM"
-        formatter.locale = Locale(identifier: "en_US")
+        formatter.dateFormat = "LLLL"
         return formatter
     }()
 
     private static let accessibilityDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
-        formatter.dateFormat = "MMMM d"
-        formatter.locale = Locale(identifier: "en_US")
+        formatter.setLocalizedDateFormatFromTemplate("MMMMd")
         return formatter
     }()
 
@@ -207,8 +205,8 @@ struct SpendingHeatmapCalendar: View {
 
     private func accessibilityLabel(for day: Date, amount: Decimal?) -> String {
         let dateText = Self.accessibilityDateFormatter.string(from: day)
-        guard let amount else { return "\(dateText), no spending" }
-        return "\(dateText), spent \(amount)"
+        guard let amount else { return String(localized: "\(dateText), no spending") }
+        return String(localized: "\(dateText), spent \("\(amount)")")
     }
 }
 

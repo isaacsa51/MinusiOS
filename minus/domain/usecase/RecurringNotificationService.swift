@@ -54,7 +54,7 @@ class RecurringNotificationService {
                 content.sound = .default
                 content.body = daysBefore == 0
                     ? String(localized: "Your recurring payment \(category) of: \(amountText) is today.")
-                    : String(localized: "Your recurring payment \(category) of: \(amountText) is due in \(daysBefore) \(daysBefore == 1 ? "day" : "days")")
+                    : String(localized: "Your recurring payment \(category) of: \(amountText) is due in \(daysBefore) \(daysBefore == 1 ? String(localized: "day") : String(localized: "days"))")
 
                 let request = UNNotificationRequest(
                     identifier: identifier(transactionId: transactionId, daysBefore: daysBefore),
