@@ -14,11 +14,15 @@ struct OnboardingView: View {
             Spacer()
 
             VStack(spacing: 14) {
-                Image(systemName: "minus.circle")
-                    .font(.system(size: 56, weight: .light))
-                    .foregroundStyle(Color.minus.primaryAction)
+                // Exported from Minus.icon, since an app icon can't be loaded
+                // as an image. Re-export it if the icon changes.
+                Image("AppLogo")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 104, height: 104)
+                    .accessibilityHidden(true)
 
-                Text("minus")
+                Text(verbatim: "Minus")
                     .font(.system(size: 40, weight: .bold, design: .rounded))
                     .foregroundStyle(Color.minus.textPrimary)
 
