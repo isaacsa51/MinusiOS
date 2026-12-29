@@ -21,13 +21,6 @@ struct SubscriptionCharge: Identifiable {
     let status: RecurrentChargeStatus
 }
 
-/// One day of the active period that carries at least one charge.
-struct SubscriptionDay: Identifiable {
-    var id: Date { date }
-    let date: Date
-    let charges: [SubscriptionCharge]
-}
-
 /// A cycle and what it costs per month, for the breakdown.
 struct FrequencyTotal: Identifiable {
     var id: RecurrentFrequency { frequency }
@@ -47,6 +40,9 @@ struct UpcomingCharge: Identifiable {
 /// Everything the subscriptions screen shows, computed in one pass.
 struct SubscriptionsOverview {
     let activeCount: Int
+    /// Every category with a running charge, oldest charge first, so each
+    /// keeps its place — and its colour — as new ones are added.
+    let categoryNames: [String]
     /// Every charge normalized to what it costs in a month, so cycles of
     /// different lengths add up to one commitment figure.
     let monthlyTotal: Decimal
@@ -56,8 +52,10 @@ struct SubscriptionsOverview {
     /// The next occurrence of everything else.
     let upcoming: [UpcomingCharge]
     let daysUntilNextCharge: Int?
+    /// The active period, or the current month while the budget is open.
     let periodStart: Date
     let periodEnd: Date
+    let isOpenPeriod: Bool
     /// Keyed by the start of each day, for the calendar.
     let chargesByDay: [Date: [SubscriptionCharge]]
     let periodBudgetTotal: Decimal
@@ -67,9 +65,15 @@ struct SubscriptionsOverview {
 
     var isEmpty: Bool { activeCount == 0 }
 
+    /// How many different expenses fall in the period, however often each.
+    var plannedInPeriodCount: Int {
+        Set(chargesByDay.values.joined().map(\.transaction.id)).count
+    }
+
     static func empty(periodStart: Date = Date(), periodEnd: Date = Date()) -> SubscriptionsOverview {
         SubscriptionsOverview(
             activeCount: 0,
+            categoryNames: [],
             monthlyTotal: 0,
             monthlyTotalByFrequency: [:],
             dueSoon: [],
@@ -77,6 +81,7 @@ struct SubscriptionsOverview {
             daysUntilNextCharge: nil,
             periodStart: periodStart,
             periodEnd: periodEnd,
+            isOpenPeriod: false,
             chargesByDay: [:],
             periodBudgetTotal: 0,
             periodCommittedTotal: 0,

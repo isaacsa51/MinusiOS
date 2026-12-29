@@ -188,4 +188,48 @@ struct GetSubscriptionsOverviewUseCaseTests {
         // weekly charges of 100 and one monthly of 300.
         #expect(overview.periodCommittedTotal == 800)
     }
+
+    @Test func countsEachExpenseOnceHoweverOftenItFalls() async throws {
+        let periods = InMemoryPeriodRepository()
+        let transactions = InMemoryTransactionRepository()
+        try await periods.save(period: period(start: date(2026, 6, 1)))
+        try await transactions.save(
+            transaction: charge(id: "weekly", 100, .WEEKLY, from: date(2026, 6, 1))
+        )
+        try await transactions.save(
+            transaction: charge(id: "monthly", 300, .MONTHLY, from: date(2026, 6, 5), subscriptionDay: 5)
+        )
+
+        let overview = try await makeUseCase(
+            periods: periods, transactions: transactions,
+            occurrences: InMemoryRecurrentOccurrenceRepository()
+        ).execute(referenceDate: date(2026, 6, 10))
+
+        #expect(overview.plannedInPeriodCount == 2)
+        #expect(overview.categoryNames == ["weekly", "monthly"])
+    }
+
+    @Test func anOpenBudgetIsLookedAtAMonthAtATime() async throws {
+        let periods = InMemoryPeriodRepository()
+        let transactions = InMemoryTransactionRepository()
+        try await periods.save(period: PeriodKey(
+            id: UUID(), startDate: date(2026, 4, 12), endDate: nil, mappingNode: .activeBucket,
+            totalBudget: 1000, currency: "EUR", remainingStrategy: .SPLIT_EQUALLY,
+            periodType: .open, daysInPeriod: 1
+        ))
+        try await transactions.save(
+            transaction: charge(id: "monthly", 300, .MONTHLY, from: date(2026, 5, 20), subscriptionDay: 20)
+        )
+
+        let overview = try await makeUseCase(
+            periods: periods, transactions: transactions,
+            occurrences: InMemoryRecurrentOccurrenceRepository()
+        ).execute(referenceDate: date(2026, 6, 10))
+
+        #expect(overview.isOpenPeriod)
+        #expect(overview.periodStart == date(2026, 6, 1))
+        #expect(overview.periodEnd == date(2026, 6, 30))
+        // Still ahead, so ending the window today would have hidden it.
+        #expect(overview.chargesByDay[date(2026, 6, 20)]?.first?.status == .pending)
+    }
 }

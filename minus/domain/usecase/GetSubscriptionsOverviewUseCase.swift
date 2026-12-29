@@ -28,10 +28,10 @@ class GetSubscriptionsOverviewUseCase {
     ) async throws -> SubscriptionsOverview {
         let today = calendar.startOfDay(for: referenceDate)
         let period = try await periodRepository.getActivePeriod()
-        let periodStart = period.map { calendar.startOfDay(for: $0.startDate) }
-            ?? calendar.startOfDay(for: today)
-        let periodEnd = period.map { calendar.startOfDay(for: $0.effectiveEndDate(asOf: referenceDate)) }
-            ?? today
+        let isOpen = period?.periodType == .open
+        let (periodStart, periodEnd) = window(
+            for: period, referenceDate: referenceDate, today: today, calendar: calendar
+        )
 
         let active = RecurringExpenseCalculator.active(
             in: try await transactionRepository.getAllTransactions(),
@@ -65,6 +65,7 @@ class GetSubscriptionsOverviewUseCase {
 
         return SubscriptionsOverview(
             activeCount: active.count,
+            categoryNames: categoryNames(of: active),
             monthlyTotal: RecurringExpenseCalculator.monthlyEquivalent(of: active),
             monthlyTotalByFrequency: Dictionary(
                 uniqueKeysWithValues: RecurrentFrequency.allCases.map { frequency in
@@ -83,6 +84,7 @@ class GetSubscriptionsOverviewUseCase {
             },
             periodStart: periodStart,
             periodEnd: periodEnd,
+            isOpenPeriod: isOpen,
             chargesByDay: charges,
             periodBudgetTotal: period?.totalBudget ?? 0,
             periodCommittedTotal: charges.values.flatMap { $0 }
@@ -92,6 +94,34 @@ class GetSubscriptionsOverviewUseCase {
     }
 
     // MARK: - Pieces
+
+    /// An open budget ends today by definition, which would hide everything
+    /// still to come, so it is looked at a calendar month at a time.
+    private func window(
+        for period: PeriodKey?,
+        referenceDate: Date,
+        today: Date,
+        calendar: Calendar
+    ) -> (start: Date, end: Date) {
+        if let period, period.periodType != .open {
+            return (
+                calendar.startOfDay(for: period.startDate),
+                calendar.startOfDay(for: period.effectiveEndDate(asOf: referenceDate))
+            )
+        }
+        guard let month = calendar.dateInterval(of: .month, for: today),
+              let lastDay = calendar.date(byAdding: .day, value: -1, to: month.end)
+        else { return (today, today) }
+        return (month.start, lastDay)
+    }
+
+    private func categoryNames(of active: [Transaction]) -> [String] {
+        var seen = Set<String>()
+        return active
+            .sorted { $0.createdAt < $1.createdAt }
+            .map { $0.categoryName ?? "" }
+            .filter { seen.insert($0).inserted }
+    }
 
     private func resolvedDays(calendar: Calendar) async throws -> [String: [Date: RecurrentOccurrenceStatus]] {
         var resolved: [String: [Date: RecurrentOccurrenceStatus]] = [:]
