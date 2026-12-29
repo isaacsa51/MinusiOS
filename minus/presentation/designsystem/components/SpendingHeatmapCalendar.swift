@@ -15,22 +15,11 @@ struct SpendingHeatmapCalendar: View {
         return cal
     }()
 
-    private static let weekdaySymbols = DateFormatter().veryShortStandaloneWeekdaySymbols ?? []
-
-    private static let monthFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "LLLL"
-        return formatter
-    }()
-
     private static let accessibilityDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.setLocalizedDateFormatFromTemplate("MMMMd")
         return formatter
     }()
-
-    private var periodStart: Date { Self.calendar.startOfDay(for: period.startDate) }
-    private var periodEnd: Date { Self.calendar.startOfDay(for: period.effectiveEndDate) }
 
     private var amountByDay: [Date: Decimal] {
         Dictionary(uniqueKeysWithValues: dailyTotals.map { (Self.calendar.startOfDay(for: $0.date), $0.amount) })
@@ -40,103 +29,13 @@ struct SpendingHeatmapCalendar: View {
         dailyTotals.map(\.amount).max() ?? 0
     }
 
-    private enum GridSlot {
-        case blank
-        case dimmed(Date)
-        case real(Date)
-    }
-
-    private struct MonthSection: Identifiable {
-        let id: Date
-        let label: String
-        let slots: [GridSlot]
-    }
-
-    private func weekStart(of date: Date) -> Date {
-        let cal = Self.calendar
-        let offset = (cal.component(.weekday, from: date) - cal.firstWeekday + 7) % 7
-        return cal.date(byAdding: .day, value: -offset, to: date) ?? date
-    }
-
-    private func weekEnd(of date: Date) -> Date {
-        let cal = Self.calendar
-        let offset = 6 - ((cal.component(.weekday, from: date) - cal.firstWeekday + 7) % 7)
-        return cal.date(byAdding: .day, value: offset, to: date) ?? date
-    }
-
-    private var monthSections: [MonthSection] {
-        let cal = Self.calendar
-        guard let periodStartMonth = cal.dateInterval(of: .month, for: periodStart)?.start,
-              let periodEndMonth = cal.dateInterval(of: .month, for: periodEnd)?.start else {
-            return []
-        }
-
-        var sections: [MonthSection] = []
-        var monthCursor = periodStartMonth
-
-        while monthCursor <= periodEndMonth {
-            guard let monthInterval = cal.dateInterval(of: .month, for: monthCursor) else { break }
-            let firstOfMonth = monthInterval.start
-            let lastOfMonth = cal.date(byAdding: .day, value: -1, to: monthInterval.end) ?? monthInterval.end
-
-            let sectionStart = max(periodStart, firstOfMonth)
-            let sectionEnd = min(periodEnd, lastOfMonth)
-
-            var slots: [GridSlot] = []
-            var cursor = weekStart(of: sectionStart)
-            let gridEnd = weekEnd(of: sectionEnd)
-            while cursor <= gridEnd {
-                let belongsToThisMonth = cal.dateInterval(of: .month, for: cursor)?.start == firstOfMonth
-                if belongsToThisMonth {
-                    slots.append(cursor >= periodStart && cursor <= periodEnd ? .real(cursor) : .dimmed(cursor))
-                } else {
-                    slots.append(.blank)
-                }
-                cursor = cal.date(byAdding: .day, value: 1, to: cursor) ?? gridEnd.addingTimeInterval(1)
-            }
-
-            sections.append(MonthSection(
-                id: firstOfMonth,
-                label: Self.monthFormatter.string(from: firstOfMonth),
-                slots: slots
-            ))
-
-            guard let nextMonth = cal.date(byAdding: .month, value: 1, to: monthCursor) else { break }
-            monthCursor = nextMonth
-        }
-
-        return sections
-    }
-
-    private var columns: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: 6), count: 7)
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            ForEach(monthSections) { section in
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(section.label)
-                        .font(.subheadline)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(Color.minus.textPrimary)
-
-                    LazyVGrid(columns: columns, spacing: 6) {
-                        ForEach(Array(Self.weekdaySymbols.enumerated()), id: \.offset) { _, symbol in
-                            Text(symbol)
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(Color.minus.textSecondary)
-                        }
-                    }
-
-                    LazyVGrid(columns: columns, spacing: 6) {
-                        ForEach(Array(section.slots.enumerated()), id: \.offset) { _, slot in
-                            dayCell(slot)
-                        }
-                    }
-                    .padding(.top, 8)
-                }
-            }
+        PeriodCalendarGrid(
+            layout: PeriodCalendarLayout(
+                start: period.startDate, end: period.effectiveEndDate, calendar: Self.calendar
+            )
+        ) { day, isInPeriod in
+            dayCell(day, isInPeriod: isInPeriod)
         }
         .padding(20)
         .background(Color.minus.surface)
@@ -144,13 +43,8 @@ struct SpendingHeatmapCalendar: View {
     }
 
     @ViewBuilder
-    private func dayCell(_ slot: GridSlot) -> some View {
-        switch slot {
-        case .blank:
-            Color.clear
-                .aspectRatio(1, contentMode: .fit)
-
-        case .dimmed(let day):
+    private func dayCell(_ day: Date, isInPeriod: Bool) -> some View {
+        if !isInPeriod {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(Color.clear)
                 .aspectRatio(1, contentMode: .fit)
@@ -166,8 +60,7 @@ struct SpendingHeatmapCalendar: View {
                 )
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(accessibilityLabel(for: day, amount: nil))
-
-        case .real(let day):
+        } else {
             let amount = amountByDay[day]
             let isToday = Self.calendar.isDateInToday(day)
             let isHottestDay = maxDailyAmount > 0 && amount == maxDailyAmount
