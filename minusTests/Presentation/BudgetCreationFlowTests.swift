@@ -233,4 +233,95 @@ struct BudgetCreationFlowTests {
         #expect(vm.activePeriod?.id == existing.id)
         #expect(vm.activePeriod?.endDate == PeriodKey.endOfDay(lastDay))
     }
+
+    // MARK: - Open budget
+
+    @Test func anOpenBudgetIgnoresTheBehaviourLeftInTheForm() async throws {
+        let periodRepo = InMemoryPeriodRepository()
+        let vm = makeViewModel(periodRepo: periodRepo)
+        vm.formBudgetAmount = "1,000.00"
+        vm.formIsOpenPeriod = true
+        vm.formRemainingStrategy = .ADD_TO_FIRST_DAY
+        vm.formDailyBudgetMode = .ASK_ME
+
+        await vm.applyNewBudget()
+
+        let saved = try await periodRepo.getAllPeriods().first
+        #expect(saved?.periodType == .open)
+        #expect(saved?.endDate == nil)
+        #expect(saved?.dailyMode == .DYNAMIC)
+        #expect(saved?.remainingStrategy == .ASK_ALWAYS)
+    }
+
+    /// The balance is the total less everything spent, days in or not: earlier
+    /// spending used to be taken off twice, and a day-one lump vanished.
+    @Test(arguments: DailyBudgetMode.allCases, [1, 30])
+    func anOpenBudgetShowsItsBalanceWhateverTheMode(mode: DailyBudgetMode, days: Int) async throws {
+        let calendar = Calendar.current
+        let periodRepo = InMemoryPeriodRepository()
+        let txRepo = InMemoryTransactionRepository()
+        let period = PeriodKey(
+            id: UUID(), startDate: calendar.date(byAdding: .day, value: -5, to: Date())!,
+            endDate: nil, mappingNode: .activeBucket, totalBudget: 1000, currency: "MXN",
+            remainingStrategy: .SPLIT_EQUALLY, periodType: .open, daysInPeriod: days,
+            carryOverAmount: 100, dailyMode: mode
+        )
+        try await periodRepo.save(period: period)
+        for (offset, amount, isIncome) in [(-3, 200, false), (-1, 50, true), (0, 30, false)] as [(Int, Decimal, Bool)] {
+            try await txRepo.save(transaction: Transaction(
+                id: UUID(), amount: amount,
+                createdAt: calendar.date(byAdding: .day, value: offset, to: Date())!,
+                clientGeneratedId: UUID().uuidString, periodId: period.id,
+                categoryId: UUID(), categoryName: nil, isIncome: isIncome
+            ))
+        }
+
+        let vm = makeViewModel(periodRepo: periodRepo, txRepo: txRepo)
+        await vm.checkActivePeriod()
+        await vm.loadSpending()
+
+        #expect(vm.splitBudget == 1000)
+        #expect(vm.splitBudget - vm.spentInSplit == 820)
+        #expect(!vm.hasPendingSurplusDecision)
+        #expect(vm.budgetFormula?.fractionTitle == nil)
+    }
+
+    // MARK: - Money in and out
+
+    @Test func incomeAndExpensesAreTotalledApart() async throws {
+        let calendar = Calendar.current
+        let periodRepo = InMemoryPeriodRepository()
+        let txRepo = InMemoryTransactionRepository()
+        let period = PeriodKey(
+            id: UUID(), startDate: calendar.date(byAdding: .day, value: -5, to: Date())!,
+            endDate: nil, mappingNode: .activeBucket, totalBudget: 1000, currency: "MXN",
+            remainingStrategy: .SPLIT_EQUALLY, periodType: .open, daysInPeriod: 1
+        )
+        try await periodRepo.save(period: period)
+        for (offset, amount, isIncome) in [(-3, 200, false), (-3, 20, false), (-1, 50, true), (0, 30, false)] as [(Int, Decimal, Bool)] {
+            try await txRepo.save(transaction: Transaction(
+                id: UUID(), amount: amount,
+                createdAt: calendar.date(byAdding: .day, value: offset, to: Date())!,
+                clientGeneratedId: UUID().uuidString, periodId: period.id,
+                categoryId: UUID(), categoryName: nil, isIncome: isIncome
+            ))
+        }
+
+        let vm = makeViewModel(periodRepo: periodRepo, txRepo: txRepo)
+        await vm.checkActivePeriod()
+        await vm.loadSpending()
+
+        #expect(vm.periodIncome.total == 50)
+        #expect(vm.periodExpenses.total == 250)
+        #expect(vm.periodExpenses.total - vm.periodIncome.total == vm.spentInPeriod)
+        // Centred on the biggest day, with the quiet days in between as zeros.
+        #expect(vm.periodExpenses.trend == [0, 0, 0, 220, 0, 0, 30])
+        #expect(vm.periodExpenses.peakIndex == 3)
+    }
+
+    @Test func aPeriodWithoutMovementHasNoGraph() {
+        #expect(PeriodFlow.zero.total == 0)
+        #expect(PeriodFlow.zero.trend.isEmpty)
+        #expect(PeriodFlow.zero.peakIndex == nil)
+    }
 }

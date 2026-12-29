@@ -18,6 +18,7 @@ struct HistoryView: View {
     @AppStorage("invertHistoryOrder") private var invertHistoryOrder = false
     @State private var expandedRowId: String?
     @State private var showPastPeriods = false
+    @State private var showPlannedInPeriod = true
     @State private var collapsedDates: Set<String> = []
     @State private var didCollapseMonthDays = false
     @State private var isShowingFilters = false
@@ -42,7 +43,14 @@ struct HistoryView: View {
     }
 
     private var recurringInPeriod: [Transaction] {
-        currentPeriodTransactions.filter { $0.recurrentFrequency != nil }
+        // An open budget spans everything, so a charge started under an
+        // earlier budget still belongs here — unless nothing is left to charge.
+        if isOpenPeriod {
+            return transactions.filter {
+                $0.recurrentFrequency != nil && viewModel?.nextChargeDates[$0.id] != nil
+            }
+        }
+        return currentPeriodTransactions.filter { $0.recurrentFrequency != nil }
     }
 
     private var recurringOutsidePeriod: [Transaction] {
@@ -95,15 +103,15 @@ struct HistoryView: View {
         var net: Decimal { income - expenses }
     }
 
-    private var monthGroups: [MonthGroup] {
+    private func monthGroups(of source: [Transaction]) -> [MonthGroup] {
         let calendar = Calendar.current
-        let grouped = Dictionary(grouping: transactions) { tx in
+        let grouped = Dictionary(grouping: source) { tx in
             calendar.date(from: calendar.dateComponents([.year, .month], from: tx.createdAt))
                 ?? calendar.startOfDay(for: tx.createdAt)
         }
 
         return grouped
-            .sorted { $0.key > $1.key }
+            .sorted { invertHistoryOrder ? $0.key < $1.key : $0.key > $1.key }
             .map { month, txs in
                 MonthGroup(
                     month: month,
@@ -149,7 +157,8 @@ struct HistoryView: View {
                     if viewModel?.isFiltering == true {
                         searchResults
                     } else if isOpenPeriod {
-                        monthSections
+                        plannedSection
+                        monthSections(for: transactions)
                     } else {
                         periodSections
                     }
@@ -175,7 +184,7 @@ struct HistoryView: View {
             await vm.load()
             if isOpenPeriod, !didCollapseMonthDays {
                 didCollapseMonthDays = true
-                collapsedDates = Set(monthGroups.flatMap { $0.days.map(\.date) })
+                collapsedDates = Set(monthGroups(of: transactions).flatMap { $0.days.map(\.date) })
             }
         }
         .alert("Error", isPresented: Binding(
@@ -299,15 +308,12 @@ struct HistoryView: View {
     /// The default layout: this period, then everything before it.
     @ViewBuilder
     private var periodSections: some View {
-        if !recurringInPeriod.isEmpty {
-            RecurringSectionHeader(title: "Recurring payments")
-            recurringList(for: recurringInPeriod, sectionId: "recurringInPeriod")
-        }
+        plannedSection
 
-        transactionSections(for: groupTransactions(currentPeriodTransactions), sectionId: "current")
+        monthSections(for: currentPeriodTransactions)
 
         if !recurringOutsidePeriod.isEmpty {
-            RecurringSectionHeader(title: "Recurring outside period")
+            RecurringSectionHeader(title: "Planned transactions outside this period")
             recurringList(for: recurringOutsidePeriod, sectionId: "recurringOutsidePeriod")
         }
 
@@ -324,11 +330,26 @@ struct HistoryView: View {
         }
     }
 
-    /// The open-budget layout: calendar months, newest first, each with what
-    /// came in, what went out and what it left behind.
+    /// Recurring and one-off scheduled transactions, kept apart from the
+    /// day-by-day list and hideable.
     @ViewBuilder
-    private var monthSections: some View {
-        ForEach(monthGroups) { month in
+    private var plannedSection: some View {
+        if !recurringInPeriod.isEmpty {
+            PlannedToggleHeader(isExpanded: showPlannedInPeriod, count: recurringInPeriod.count) {
+                withAnimation(.easeInOut(duration: 0.25)) { showPlannedInPeriod.toggle() }
+            }
+
+            if showPlannedInPeriod {
+                recurringList(for: recurringInPeriod, sectionId: "recurringInPeriod")
+            }
+        }
+    }
+
+    /// Calendar months, each with what came in, what went out and what it left
+    /// behind, followed by its days.
+    @ViewBuilder
+    private func monthSections(for source: [Transaction]) -> some View {
+        ForEach(monthGroups(of: source)) { month in
             MonthDivider(title: month.title)
 
             HStack(spacing: 10) {
@@ -748,8 +769,8 @@ private struct DetailInfoRow: View {
     }
 }
 
-/// The month's name between two hand-drawn rules, which is how an open
-/// budget's history separates one month from the next.
+/// The month's name between two hand-drawn rules, which is how the history
+/// separates one month from the next.
 private struct MonthDivider: View {
     let title: String
 
@@ -817,6 +838,36 @@ private struct RecurringSectionHeader: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
+    }
+}
+
+private struct PlannedToggleHeader: View {
+    let isExpanded: Bool
+    let count: Int
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 11, weight: .semibold))
+                    .rotationEffect(.degrees(isExpanded ? 0 : -90))
+                Text(isExpanded
+                     ? "Hide planned transactions in this period"
+                     : "Show planned transactions in this period")
+                    .font(.system(size: 14, weight: .semibold))
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 8)
+                Text("\(count)")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color.minus.textSecondary)
+            }
+            .foregroundStyle(Color.minus.primaryAction)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

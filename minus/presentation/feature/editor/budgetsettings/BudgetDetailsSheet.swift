@@ -26,7 +26,7 @@ struct BudgetDetailsSheet: View {
                             availableColor: viewModel.periodPillColor
                         )
 
-                        BudgetSummaryCard(period: viewModel.activePeriod)
+                        moneyFlowCards
                     }
 
                     // An open budget has no window to pick: it shows its whole
@@ -67,26 +67,13 @@ struct BudgetDetailsSheet: View {
                         reservedChargesSection
                     }
 
-                    VStack(spacing: 12) {
-                        if let bannerText = carryOverBannerText {
-                            CarryOverInfoBanner(text: bannerText)
-                        }
-
-                        Button(role: .destructive) {
-                            showEndPeriodAlert = true
-                        } label: {
-                            Text(String(localized: "End savings period early"))
-                                .font(.system(size: 16, weight: .semibold))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 16)
-                                .background(Color.minus.destructive.opacity(0.15))
-                                .foregroundStyle(Color.minus.destructive)
-                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        }
+                    if let bannerText = carryOverBannerText {
+                        CarryOverInfoBanner(text: bannerText)
                     }
                 }
                 .padding(20)
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) { endPeriodButton }
             .background(Color.minus.background.ignoresSafeArea())
             .navigationTitle(String(localized: "Period Details"))
             .navigationBarTitleDisplayMode(.inline)
@@ -140,6 +127,45 @@ struct BudgetDetailsSheet: View {
                 Text(String(localized: "This will close out this period's history and ask you for the new period's details."))
             }
         }
+    }
+
+    private var moneyFlowCards: some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
+            MinMaxSpentCard(
+                title: "Income",
+                value: viewModel.periodIncomeAmount,
+                trendValues: viewModel.periodIncome.trend,
+                highlightIndex: viewModel.periodIncome.peakIndex,
+                tint: .categorical(at: 0),
+                textGradientEdge: .bottom
+            )
+            MinMaxSpentCard(
+                title: "Expenses",
+                value: viewModel.periodExpensesAmount,
+                trendValues: viewModel.periodExpenses.trend,
+                highlightIndex: viewModel.periodExpenses.peakIndex,
+                tint: .categorical(at: 1),
+                textGradientEdge: .bottom
+            )
+        }
+    }
+
+    /// Pinned under the scrolling content, so it is always at the very bottom.
+    private var endPeriodButton: some View {
+        Button(role: .destructive) {
+            showEndPeriodAlert = true
+        } label: {
+            Text(String(localized: "End savings period early"))
+                .font(.system(size: 16, weight: .semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 16)
+                .background(Color.minus.destructive.opacity(0.15))
+                .foregroundStyle(Color.minus.destructive)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .background(Color.minus.background)
     }
 
     private var reservedChargesSection: some View {

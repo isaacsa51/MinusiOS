@@ -147,9 +147,15 @@ struct NewBudgetPeriodSheet: View {
             }
 
             Button {
-                withAnimation(.easeInOut(duration: 0.25)) { viewModel.formStep = 1 }
+                // An open budget only tracks its balance, so there is no
+                // behaviour to choose and the form ends here.
+                if viewModel.formIsOpenPeriod {
+                    Task { await apply() }
+                } else {
+                    withAnimation(.easeInOut(duration: 0.25)) { viewModel.formStep = 1 }
+                }
             } label: {
-                Text(String(localized: "Next"))
+                Text(viewModel.formIsOpenPeriod ? String(localized: "Apply") : String(localized: "Next"))
                     .font(.system(size: 18, weight: .bold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 18)

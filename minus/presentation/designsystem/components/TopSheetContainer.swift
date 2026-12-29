@@ -5,6 +5,8 @@ struct TopSheetContainer<Content: View>: View {
     let content: () -> Content
 
     @State private var sheetDragOffset: CGFloat = 0
+    /// The list is pulled far enough past its end that letting go closes.
+    @State private var willCloseOnRelease = false
 
     private let dismissThreshold: CGFloat = 60
     private let resistance: CGFloat = 0.6
@@ -43,6 +45,22 @@ struct TopSheetContainer<Content: View>: View {
             divider
             content()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Bounces even when the list is too short to scroll, so the
+                // gesture is always there.
+                .scrollBounceBehavior(.always)
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.overscrollPastEnd > dismissThreshold
+                } action: { _, isPastThreshold in
+                    willCloseOnRelease = isPastThreshold
+                }
+                // Only a finger lifting counts: a fling that bounces off the
+                // end arrives here already decelerating.
+                .onScrollPhaseChange { oldPhase, newPhase, context in
+                    if oldPhase == .interacting, newPhase != .interacting,
+                       context.geometry.overscrollPastEnd > dismissThreshold {
+                        close()
+                    }
+                }
             dismissHandle
         }
         .frame(maxWidth: .infinity, alignment: .top)
@@ -85,12 +103,13 @@ struct TopSheetContainer<Content: View>: View {
     }
 
     private var dismissHandle: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 0) {
             Divider()
             Capsule()
-                .fill(Color.minus.textSecondary.opacity(0.4))
-                .frame(width: 36, height: 4)
-                .padding(.top, 6)
+                .fill(willCloseOnRelease ? Color.minus.primaryAction : Color.minus.textSecondary.opacity(0.4))
+                .frame(width: willCloseOnRelease ? 56 : 36, height: 4)
+                .animation(.easeOut(duration: 0.15), value: willCloseOnRelease)
+                .padding(.vertical, 12)
         }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
@@ -117,6 +136,19 @@ struct TopSheetContainer<Content: View>: View {
             isPresented = false
             sheetDragOffset = 0
         }
+        willCloseOnRelease = false
+    }
+}
+
+private extension ScrollGeometry {
+    /// How far the content is pulled up beyond its last row. Zero or less
+    /// while there is still something to scroll to.
+    var overscrollPastEnd: CGFloat {
+        let restingOffset = max(
+            -contentInsets.top,
+            contentSize.height + contentInsets.bottom - containerSize.height
+        )
+        return contentOffset.y - restingOffset
     }
 }
 

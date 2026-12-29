@@ -120,18 +120,18 @@
         }
       }
     },
-    "Recurring outside period" : {
+    "Planned transactions outside this period" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Recurrentes fuera del periodo"
+            "value" : "Transacciones planeadas fuera de este periodo"
           }
         },
         "es-419" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Recurrentes fuera del periodo"
+            "value" : "Transacciones planeadas fuera de este periodo"
           }
         }
       }
@@ -3131,6 +3131,22 @@
         }
       }
     },
+    "Hide planned transactions in this period" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ocultar transacciones planeadas en este periodo"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ocultar transacciones planeadas en este periodo"
+          }
+        }
+      }
+    },
     "Hide past periods" : {
       "localizations" : {
         "es" : {
@@ -5607,6 +5623,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Compartir reporte"
+          }
+        }
+      }
+    },
+    "Show planned transactions in this period" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar transacciones planeadas en este periodo"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar transacciones planeadas en este periodo"
           }
         }
       }

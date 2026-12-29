@@ -67,6 +67,18 @@ class BudgetPeriodViewModel {
     private(set) var dailyBreakdown: DailyBudgetBreakdown = .zero
     private var spentByDay: [Date: Decimal] = [:]
 
+    /// Money in and money out this period, kept apart: `spentInPeriod` is the
+    /// net of the two.
+    private(set) var periodIncome: PeriodFlow = .zero
+    private(set) var periodExpenses: PeriodFlow = .zero
+
+    var periodIncomeAmount: String { signedAmount(periodIncome.total, sign: "+") }
+    var periodExpensesAmount: String { signedAmount(periodExpenses.total, sign: "\u{2212}") }
+
+    private func signedAmount(_ amount: Decimal, sign: String) -> String {
+        amount == 0 ? formattedCurrency(0) : sign + formattedCurrency(amount)
+    }
+
     private let getCurrentPeriodUseCase: GetCurrentPeriodIdIUseCase
     private let createBudgetPeriodUseCase: CreateBudgetPeriodUseCase
     private let updateBudgetPeriodUseCase: UpdateBudgetPeriodUseCase
@@ -169,6 +181,9 @@ class BudgetPeriodViewModel {
 
     func splitAmount(for mode: BudgetPeriod) -> Decimal {
         guard let period = activePeriod else { return 0 }
+        // An open budget is one balance: nothing is divided by days, so the
+        // stored daily mode and the day-one lump don't apply.
+        if period.periodType == .open { return openPool(of: period) }
         var rounded = Decimal()
         var mutable = period.splitAmount(
             for: mode,
@@ -177,6 +192,10 @@ class BudgetPeriodViewModel {
         )
         NSDecimalRound(&rounded, &mutable, 2, .plain)
         return rounded
+    }
+
+    private func openPool(of period: PeriodKey) -> Decimal {
+        period.totalBudget - reservedCharges.total
     }
 
     /// `ASK_ME` only: surplus from earlier days the user still has to rule on.
@@ -223,7 +242,7 @@ class BudgetPeriodViewModel {
     }
 
     private func recalculateDailyBreakdown() {
-        guard let period = activePeriod else {
+        guard let period = activePeriod, period.periodType != .open else {
             dailyBreakdown = .zero
             return
         }
@@ -333,6 +352,7 @@ class BudgetPeriodViewModel {
 
     var budgetFormula: BudgetFormulaBreakdown? {
         guard let period = activePeriod else { return nil }
+        if period.periodType == .open { return openBudgetFormula(for: period) }
 
         let rate = dailyBreakdown.baseDaily
         let carriedIn = dailyBreakdown.carriedIn
@@ -428,6 +448,67 @@ class BudgetPeriodViewModel {
             leftLines: leftLines,
             total: formattedCurrency(remaining),
             shortfallNote: remaining < 0 ? shortfallNote : nil
+        )
+    }
+
+    /// The balance ledger: what went in, less what was spent. No daily share.
+    private func openBudgetFormula(for period: PeriodKey) -> BudgetFormulaBreakdown {
+        let pool = openPool(of: period)
+        let remaining = pool - spentInSplit
+
+        var poolLines = [
+            BudgetFormulaLine(
+                label: String(localized: "Total budget"),
+                amount: formattedCurrency(period.totalBudget)
+            )
+        ]
+        if reservedCharges.total > 0 {
+            poolLines.append(BudgetFormulaLine(
+                label: String(localized: "Set aside for upcoming charges"),
+                amount: reservedChargesTotalAmount,
+                sign: .minus
+            ))
+        }
+        poolLines.append(BudgetFormulaLine(
+            label: String(localized: "Free to spend"),
+            amount: formattedCurrency(pool),
+            sign: .equals
+        ))
+
+        var leftLines = [
+            BudgetFormulaLine(
+                label: String(localized: "Budget available"),
+                amount: formattedCurrency(pool)
+            )
+        ]
+        if spentInSplit != 0 {
+            leftLines.append(BudgetFormulaLine(
+                label: String(localized: "What you spent"),
+                amount: formattedCurrency(abs(spentInSplit)),
+                sign: spentInSplit > 0 ? .minus : .plus
+            ))
+        }
+        leftLines.append(BudgetFormulaLine(
+            label: String(localized: "Total"),
+            amount: formattedCurrency(remaining),
+            sign: .equals
+        ))
+
+        return BudgetFormulaBreakdown(
+            subtitle: String(localized: "Open budget"),
+            poolLines: poolLines,
+            fractionTitle: nil,
+            numerator: "",
+            denominator: "",
+            dailyRate: "",
+            reservedCharges: reservedChargeRows,
+            reservedTotal: reservedChargesTotalAmount,
+            leftLines: leftLines,
+            total: formattedCurrency(remaining),
+            shortfallNote: remaining < 0
+                ? (pool < 0 ? String(localized: "Charges still due outrun what's left in this period.")
+                            : String(localized: "You've spent more than this allowance."))
+                : nil
         )
     }
 
@@ -569,6 +650,13 @@ class BudgetPeriodViewModel {
                     tx.isIncome ? total - tx.amount : total + tx.amount
                 }
 
+            periodIncome = PeriodFlow(
+                transactions: allPeriodTransactions.filter(\.isIncome), calendar: calendar
+            )
+            periodExpenses = PeriodFlow(
+                transactions: allPeriodTransactions.filter { !$0.isIncome }, calendar: calendar
+            )
+
             spentByDay = Dictionary(grouping: allPeriodTransactions) {
                 calendar.startOfDay(for: $0.createdAt)
             }
@@ -616,8 +704,11 @@ class BudgetPeriodViewModel {
             endDate: formIsOpenPeriod ? nil : formEndDate,
             currency: formCurrency.code,
             daysInPeriod: formDurationDays,
-            remainingBudgetStrategy: formRemainingStrategy,
-            dailyBudgetMode: formDailyBudgetMode
+            // The behaviour step is skipped for an open budget, so nothing left
+            // over in the form may slip through. Its leftover still matters
+            // once the next budget starts: ask then, as it was never chosen.
+            remainingBudgetStrategy: formIsOpenPeriod ? .ASK_ALWAYS : formRemainingStrategy,
+            dailyBudgetMode: formIsOpenPeriod ? .DYNAMIC : formDailyBudgetMode
         )
     }
 
@@ -710,6 +801,39 @@ class BudgetPeriodViewModel {
         formRemainingStrategy = period.remainingStrategy
         formDailyBudgetMode = period.dailyMode
         formStep = 0
+    }
+}
+
+/// One direction of a period's money: its total, and the days around its
+/// biggest one for the card's graph.
+struct PeriodFlow: Equatable {
+    let total: Decimal
+    /// Daily totals centred on the biggest day. Empty when nothing moved, which
+    /// leaves the card without a graph.
+    let trend: [Double]
+    let peakIndex: Int?
+
+    static let zero = PeriodFlow(transactions: [])
+
+    init(transactions: [Transaction], calendar: Calendar = .current) {
+        total = transactions.reduce(Decimal.zero) { $0 + $1.amount }
+
+        let byDay = Dictionary(grouping: transactions) { calendar.startOfDay(for: $0.createdAt) }
+            .mapValues { $0.reduce(Decimal.zero) { $0 + $1.amount } }
+        // The later day wins a tie, so the graph doesn't change between loads.
+        guard let peak = byDay.max(by: { ($0.value, $0.key) < ($1.value, $1.key) })?.key else {
+            trend = []
+            peakIndex = nil
+            return
+        }
+
+        // Matches the days `TrendGraphBackground` draws on each side.
+        let radius = 3
+        trend = (-radius...radius).map { offset in
+            let day = calendar.date(byAdding: .day, value: offset, to: peak) ?? peak
+            return NSDecimalNumber(decimal: byDay[day] ?? 0).doubleValue
+        }
+        peakIndex = radius
     }
 }
 

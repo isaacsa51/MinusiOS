@@ -77,8 +77,10 @@ struct BudgetFormulaSheet: View {
                 }
             }
 
-            section(breakdown.fractionTitle) {
-                fraction(for: breakdown)
+            if let fractionTitle = breakdown.fractionTitle {
+                section(fractionTitle) {
+                    fraction(for: breakdown)
+                }
             }
 
             VStack(spacing: 10) {
