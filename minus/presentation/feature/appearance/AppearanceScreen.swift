@@ -5,7 +5,7 @@
 
 import SwiftUI
 
-/// Theme, accent and AMOLED, with a mock of the app's own surfaces above the
+/// Theme and accent, with a mock of the app's own surfaces above the
 /// controls so a choice can be judged before it's applied everywhere.
 struct AppearanceScreen: View {
     @Environment(ThemeManager.self) private var themeManager
@@ -47,12 +47,6 @@ struct AppearanceScreen: View {
                     }
                 }
                 .padding(.vertical, 6)
-            }
-
-            Section {
-                Toggle("Pure black background", isOn: $themeManager.isAmoledEnabled)
-            } footer: {
-                Text("Uses true black in dark mode, which an OLED screen can leave switched off entirely. Cards stay a shade lighter so they're still readable against it.")
             }
         }
         .navigationTitle("Appearance")

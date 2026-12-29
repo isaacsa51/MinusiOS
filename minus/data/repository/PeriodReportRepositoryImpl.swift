@@ -93,13 +93,18 @@ class PeriodReportRepositoryImpl: PeriodRepository {
         }
     }
 
-    // A freshly created period has no transactions yet, so the heatmap resets to
-    // empty here; AnalyticsViewModel.load() writes the real expenses once the
-    // user actually views the calendar for this period.
+    // Reads the expenses rather than assuming none: a period is also saved when
+    // it is edited, and by then the heatmap has days to show.
     private func refreshWidgets() async {
         let active = try? await getActivePeriod()
         BudgetOverviewSnapshotWriter.refresh(activePeriod: active)
-        SpendingHeatmapSnapshotWriter.refresh(period: active, expenses: [])
+
+        var expenses: [Transaction] = []
+        if let active {
+            expenses = (try? await TransactionRepositoryImpl(context: context)
+                .getTransactions(forPeriod: active.id)) ?? []
+        }
+        SpendingHeatmapSnapshotWriter.refresh(period: active, expenses: expenses)
     }
 
     private func mapToDomain(_ entity: PeriodEntity) -> PeriodKey {

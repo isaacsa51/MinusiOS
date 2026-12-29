@@ -8,7 +8,10 @@ class PeriodEndNotificationService {
         cancel(periodId: periodId)
 
         let calendar = Calendar.current
-        var components = calendar.dateComponents([.year, .month, .day], from: endDate)
+        // The last day still belongs to the period, so "has ended" is only true
+        // the morning after.
+        let dayAfter = calendar.date(byAdding: .day, value: 1, to: endDate) ?? endDate
+        var components = calendar.dateComponents([.year, .month, .day], from: dayAfter)
         components.hour = reminderHour
 
         let content = UNMutableNotificationContent()

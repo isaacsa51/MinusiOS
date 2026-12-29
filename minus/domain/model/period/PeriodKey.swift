@@ -81,6 +81,27 @@ extension PeriodKey {
         return Calendar.current.date(byAdding: .day, value: days - 1, to: startDate) ?? startDate
     }
 
+    /// The last second of `date`'s day. A period includes its whole final day,
+    /// so its end is stored as this rather than whatever time the picker held.
+    static func endOfDay(_ date: Date, calendar: Calendar = .current) -> Date {
+        let startOfDay = calendar.startOfDay(for: date)
+        guard let nextDay = calendar.date(byAdding: .day, value: 1, to: startOfDay) else { return date }
+        return nextDay.addingTimeInterval(-1)
+    }
+
+    /// Whether the period is three days or less from its last day. An open
+    /// budget never ends.
+    func isEnding(asOf referenceDate: Date = Date()) -> Bool {
+        guard periodType != .open else { return false }
+        let calendar = Calendar.current
+        let daysLeft = calendar.dateComponents(
+            [.day],
+            from: calendar.startOfDay(for: referenceDate),
+            to: calendar.startOfDay(for: effectiveEndDate(asOf: referenceDate))
+        ).day ?? 0
+        return daysLeft <= 3
+    }
+
     /// How many days the pill's window covers, never more than the period itself.
     func windowDays(for mode: BudgetPeriod) -> Int {
         let totalDays = max(1, daysInPeriod)

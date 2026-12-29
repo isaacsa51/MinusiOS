@@ -114,7 +114,7 @@ struct BudgetDetailsSheet: View {
                 }
             }
             .sheet(isPresented: $showEditBudgetSheet) {
-                NewBudgetPeriodSheet(viewModel: viewModel)
+                NewBudgetPeriodSheet(viewModel: viewModel, isEditing: true)
             }
             .alert(String(localized: "Error"), isPresented: Binding(
                 get: { viewModel.errorMessage != nil },
@@ -191,7 +191,9 @@ struct BudgetDetailsSheet: View {
     }
 
     private var carryOverBannerText: String? {
-        guard let active = viewModel.activePeriod,
+        // Mid-period everything is still "unspent", so this only means
+        // something once the period is about to end.
+        guard let active = viewModel.activePeriod, active.isEnding(),
               let preview = viewModel.carryOverPreview else { return nil }
 
         let symbol = Currency.find(byCode: active.currency)?.symbol ?? "$"

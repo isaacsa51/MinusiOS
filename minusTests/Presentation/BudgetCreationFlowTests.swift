@@ -142,4 +142,95 @@ struct BudgetCreationFlowTests {
         #expect(vm.formStep == 0)
         #expect(vm.activePeriod == nil)
     }
+
+    @Test func thePillShowsTheAllowanceRightAfterCreating() async throws {
+        let vm = makeViewModel()
+        let start = Calendar.current.startOfDay(for: Date())
+        vm.formBudgetAmount = "10,000.00"
+        vm.formStartDate = start
+        vm.formEndDate = Calendar.current.date(byAdding: .day, value: 15, to: start)!
+
+        await vm.applyNewBudget()
+
+        #expect(vm.splitBudget == 625)
+        #expect(vm.isExceeded == false)
+    }
+
+    @Test func editingOnlyTheDatesKeepsTheBudgetAndThePeriod() async throws {
+        let periodRepo = InMemoryPeriodRepository()
+        let vm = makeViewModel(periodRepo: periodRepo)
+        let start = Calendar.current.startOfDay(for: Date())
+        vm.formBudgetAmount = "10,000.00"
+        vm.formStartDate = start
+        vm.formEndDate = Calendar.current.date(byAdding: .day, value: 4, to: start)!
+        await vm.applyNewBudget()
+        let originalId = vm.activePeriod?.id
+
+        vm.populateFormFromActivePeriod()
+        vm.formEndDate = Calendar.current.date(byAdding: .day, value: 14, to: start)!
+        await vm.applyBudgetEdits()
+
+        let saved = try await periodRepo.getAllPeriods()
+        #expect(saved.count == 1)
+        #expect(saved.first?.id == originalId)
+        #expect(saved.first?.totalBudget == 10000)
+        #expect(saved.first?.daysInPeriod == 15)
+        #expect(vm.isExceeded == false)
+    }
+
+    @Test func aPeriodIsEndingFromThreeDaysOutUntilItsLastDay() {
+        let calendar = Calendar.current
+        let start = calendar.startOfDay(for: Date())
+        let period = PeriodKey(
+            id: UUID(), startDate: start,
+            endDate: calendar.date(byAdding: .day, value: 15, to: start)!,
+            mappingNode: .activeBucket, totalBudget: 10000, currency: "MXN",
+            remainingStrategy: .SPLIT_EQUALLY, periodType: .monthly, daysInPeriod: 16
+        )
+        func ending(onDay offset: Int) -> Bool {
+            period.isEnding(asOf: calendar.date(byAdding: .day, value: offset, to: start)!)
+        }
+
+        #expect(ending(onDay: 0) == false)
+        #expect(ending(onDay: 11) == false)
+        #expect(ending(onDay: 12))
+        #expect(ending(onDay: 13))
+        #expect(ending(onDay: 15))
+    }
+
+    /// Midnight at the start of today is what "Previous values" fills in for a
+    /// one-day period, and it used to be over before it began.
+    @Test func aPeriodEndingTodayRunsUntilTheEndOfToday() async throws {
+        let periodRepo = InMemoryPeriodRepository()
+        let vm = makeViewModel(periodRepo: periodRepo)
+        let today = Calendar.current.startOfDay(for: Date())
+        vm.formBudgetAmount = "500"
+        vm.formStartDate = today
+        vm.formEndDate = today
+
+        await vm.applyNewBudget()
+
+        #expect(vm.activePeriod?.endDate == PeriodKey.endOfDay(today))
+        #expect(vm.activePeriod?.daysInPeriod == 1)
+        #expect(try await periodRepo.getActivePeriod() != nil)
+    }
+
+    @Test func aRunningPeriodSavedWithATimeIsExtendedToTheEndOfItsLastDay() async throws {
+        let periodRepo = InMemoryPeriodRepository()
+        let lastDay = Calendar.current.startOfDay(
+            for: Calendar.current.date(byAdding: .day, value: 4, to: Date())!
+        )
+        let existing = PeriodKey(
+            id: UUID(), startDate: Calendar.current.date(byAdding: .day, value: -10, to: Date())!,
+            endDate: lastDay, mappingNode: .activeBucket, totalBudget: 5000, currency: "MXN",
+            remainingStrategy: .SPLIT_EQUALLY, periodType: .monthly, daysInPeriod: 15
+        )
+        try await periodRepo.save(period: existing)
+
+        let vm = makeViewModel(periodRepo: periodRepo)
+        await vm.checkActivePeriod()
+
+        #expect(vm.activePeriod?.id == existing.id)
+        #expect(vm.activePeriod?.endDate == PeriodKey.endOfDay(lastDay))
+    }
 }

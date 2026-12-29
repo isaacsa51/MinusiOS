@@ -4,6 +4,8 @@ import SwiftUI
 struct NewBudgetPeriodSheet: View {
     @Environment(\.dismiss) var dismiss
     @Bindable var viewModel: BudgetPeriodViewModel
+    /// Changes the active period in place instead of starting the next one.
+    var isEditing = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -64,7 +66,11 @@ struct NewBudgetPeriodSheet: View {
     /// sheet is also presented from the details sheet's edit button, which owns
     /// a different flag and would otherwise stay open after a successful apply.
     private func apply() async {
-        await viewModel.applyNewBudget()
+        if isEditing {
+            await viewModel.applyBudgetEdits()
+        } else {
+            await viewModel.applyNewBudget()
+        }
         guard viewModel.errorMessage == nil, !viewModel.showCarryOverPrompt else { return }
         dismiss()
     }
@@ -81,7 +87,9 @@ struct NewBudgetPeriodSheet: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(spacing: 24) {
-                    Text(String(localized: "New Budget Period"))
+                    Text(isEditing
+                         ? String(localized: "Edit budget")
+                         : String(localized: "New Budget Period"))
                         .font(.system(size: 28, weight: .bold))
                         .foregroundStyle(Color.minus.textPrimary)
                         .padding(.top, 16)
@@ -99,7 +107,7 @@ struct NewBudgetPeriodSheet: View {
                             }
                         }
 
-                    if viewModel.previousPeriod != nil {
+                    if !isEditing, viewModel.previousPeriod != nil {
                         Button {
                             withAnimation(.easeInOut(duration: 0.2)) {
                                 viewModel.applyPreviousValues()
@@ -299,7 +307,7 @@ struct NewBudgetPeriodSheet: View {
     }
 
     private var carryOverBannerText: String? {
-        guard let preview = viewModel.carryOverPreview else { return nil }
+        guard !isEditing, let preview = viewModel.carryOverPreview else { return nil }
         let amountText = formattedAmount(preview.amount)
 
         switch preview.strategy {

@@ -69,6 +69,7 @@ class BudgetPeriodViewModel {
 
     private let getCurrentPeriodUseCase: GetCurrentPeriodIdIUseCase
     private let createBudgetPeriodUseCase: CreateBudgetPeriodUseCase
+    private let updateBudgetPeriodUseCase: UpdateBudgetPeriodUseCase
     private let finishPeriodEarlyUseCase: FinishPeriodEarlyUseCase
     private let calculateReservedChargesUseCase: CalculateReservedChargesUseCase
     private let periodRepository: PeriodRepository
@@ -91,6 +92,7 @@ class BudgetPeriodViewModel {
     ) {
         self.getCurrentPeriodUseCase = GetCurrentPeriodIdIUseCase(repository: periodRepo)
         self.createBudgetPeriodUseCase = CreateBudgetPeriodUseCase(repository: periodRepo, transactionRepository: transactionRepo)
+        self.updateBudgetPeriodUseCase = UpdateBudgetPeriodUseCase(repository: periodRepo)
         self.finishPeriodEarlyUseCase = FinishPeriodEarlyUseCase(repository: periodRepo)
         self.calculateReservedChargesUseCase = CalculateReservedChargesUseCase(
             transactionRepository: transactionRepo,
@@ -497,16 +499,23 @@ class BudgetPeriodViewModel {
         return max(1, days + 1)
     }
 
+    /// Always "1,234.50", whatever the locale: that is the only shape
+    /// `CurrencyInputFormatter` reads back, and "10.000,00" would become 10.
+    private func formAmountText(_ amount: Decimal) -> String {
+        let formatter = NumberFormatter()
+        formatter.locale = Locale(identifier: "en_US")
+        formatter.numberStyle = .decimal
+        formatter.minimumFractionDigits = 2
+        formatter.maximumFractionDigits = 2
+        return formatter.string(from: amount as NSDecimalNumber) ?? ""
+    }
+
     /// Reuses the last period's amount, length, currency and behaviour, running
     /// from today rather than repeating its old dates.
     func applyPreviousValues() {
         guard let previous = previousPeriod else { return }
 
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.minimumFractionDigits = 2
-        formatter.maximumFractionDigits = 2
-        formBudgetAmount = formatter.string(from: previous.totalBudget as NSDecimalNumber) ?? ""
+        formBudgetAmount = formAmountText(previous.totalBudget)
 
         let today = Calendar.current.startOfDay(for: Date())
         formStartDate = today
@@ -588,17 +597,19 @@ class BudgetPeriodViewModel {
         Task { await loadSpending() }
     }
 
-    func applyNewBudget() async {
+    /// The form as settings, or `nil` — with the error already raised — when
+    /// the amount isn't usable.
+    private func validatedFormSettings() -> BudgetSettings? {
         let rawAmount = CurrencyInputFormatter.stripFormatting(formBudgetAmount)
         guard let amount = Decimal(string: rawAmount), amount > 0 else {
             errorMessage = String(localized: "Enter a valid amount")
             // The amount field lives on step one, so send them back to it
             // rather than leaving Apply looking broken.
             formStep = 0
-            return
+            return nil
         }
 
-        let settings = BudgetSettings(
+        return BudgetSettings(
             totalBudget: amount,
             period: formIsOpenPeriod ? .open : .monthly,
             startDate: formStartDate,
@@ -608,6 +619,26 @@ class BudgetPeriodViewModel {
             remainingBudgetStrategy: formRemainingStrategy,
             dailyBudgetMode: formDailyBudgetMode
         )
+    }
+
+    /// Saves the form over the active period. Going through `applyNewBudget`
+    /// instead would close the period and carry its unspent money into the
+    /// replacement, doubling the budget.
+    func applyBudgetEdits() async {
+        guard let period = activePeriod, let settings = validatedFormSettings() else { return }
+
+        do {
+            activePeriod = try await updateBudgetPeriodUseCase.execute(period: period, settings: settings)
+            await loadSpending()
+            formStep = 0
+            await refreshCarryOverPreview()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func applyNewBudget() async {
+        guard let settings = validatedFormSettings() else { return }
 
         do {
             if let pending = try await createBudgetPeriodUseCase.previewCarryOver(), pending.strategy == .ASK_ALWAYS {
@@ -617,6 +648,9 @@ class BudgetPeriodViewModel {
                 return
             }
             activePeriod = try await createBudgetPeriodUseCase.execute(settings: settings)
+            // The daily allowance is derived from the loaded spending; without
+            // this the pill reads as exceeded until something else reloads it.
+            await loadSpending()
             showNewBudgetSheet = false
             formStep = 0
             await refreshCarryOverPreview()
@@ -632,6 +666,9 @@ class BudgetPeriodViewModel {
 
         do {
             activePeriod = try await createBudgetPeriodUseCase.execute(settings: settings, carryOverDecision: include)
+            // The daily allowance is derived from the loaded spending; without
+            // this the pill reads as exceeded until something else reloads it.
+            await loadSpending()
             showNewBudgetSheet = false
             formStep = 0
             await refreshCarryOverPreview()
@@ -665,11 +702,7 @@ class BudgetPeriodViewModel {
 
     func populateFormFromActivePeriod() {
         guard let period = activePeriod else { return }
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.minimumFractionDigits = 2
-        formatter.maximumFractionDigits = 2
-        formBudgetAmount = formatter.string(from: period.totalBudget as NSDecimalNumber) ?? ""
+        formBudgetAmount = formAmountText(period.totalBudget)
         formStartDate = period.startDate
         formIsOpenPeriod = period.periodType == .open
         formEndDate = period.effectiveEndDate

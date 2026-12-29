@@ -16,41 +16,15 @@ extension Color {
 
 struct MinusTheme {
     let scheme: AppColorScheme
-    /// True black instead of the system's near-black, for OLED screens.
-    let isAmoled: Bool
 
-    init(scheme: AppColorScheme = .brand, isAmoled: Bool = false) {
+    init(scheme: AppColorScheme = .brand) {
         self.scheme = scheme
-        self.isAmoled = isAmoled
     }
 
     // main colors
-    var background: Color {
-        guard isAmoled else { return Color(uiColor: .systemBackground) }
-        return Color(uiColor: UIColor { traits in
-            traits.userInterfaceStyle == .dark ? .black : .systemBackground
-        })
-    }
-
-    var surface: Color {
-        guard isAmoled else { return Color(uiColor: .secondarySystemBackground) }
-        // Not black as well: the cards have to stay readable against a black
-        // background, which is exactly what AMOLED takes away.
-        return Color(uiColor: UIColor { traits in
-            traits.userInterfaceStyle == .dark
-                ? UIColor(white: 0.08, alpha: 1)
-                : .secondarySystemBackground
-        })
-    }
-
-    var surfaceSecondary: Color {
-        guard isAmoled else { return Color(uiColor: .tertiarySystemBackground) }
-        return Color(uiColor: UIColor { traits in
-            traits.userInterfaceStyle == .dark
-                ? UIColor(white: 0.14, alpha: 1)
-                : .tertiarySystemBackground
-        })
-    }
+    var background: Color { Color(uiColor: .systemBackground) }
+    var surface: Color { Color(uiColor: .secondarySystemBackground) }
+    var surfaceSecondary: Color { Color(uiColor: .tertiarySystemBackground) }
 
     // accents
     var primaryAction: Color { scheme.accent }

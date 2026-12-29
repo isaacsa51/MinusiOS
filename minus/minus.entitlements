@@ -5,6 +5,7 @@
 	<key>com.apple.security.application-groups</key>
 	<array>
 		<string>group.com.serranoie.ios.minus</string>
+		<string>group.com.serranoie.ios.minus.MinusWidget</string>
 	</array>
 </dict>
 </plist>

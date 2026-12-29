@@ -145,7 +145,7 @@ class ImportBackupUseCase {
         if let metaFields, let currentExternalId = metaFields["current_period_id"], !currentExternalId.isEmpty {
             let localId = try await resolvedPeriodId(
                 forExternalId: currentExternalId,
-                fallback: { self.period(from: metaFields, externalId: currentExternalId) },
+                fallback: { self.period(from: metaFields, externalId: currentExternalId, isRunning: true) },
                 createdCount: &createdPeriods
             )
             periodIdCache[currentExternalId] = localId
@@ -472,7 +472,12 @@ class ImportBackupUseCase {
     /// Builds a period from either a `__META__` row (the active period) or an
     /// `__ARCHIVED__` one (a closed period). Archived rows carry fewer columns,
     /// so the gaps fall back to what the date range implies.
-    private func period(from fields: [String: String], externalId: String) -> PeriodKey {
+    ///
+    /// The file only has the end's date, so a running period gets that whole
+    /// day; an archived one must not, or it could come back to life today.
+    private func period(
+        from fields: [String: String], externalId: String, isRunning: Bool = false
+    ) -> PeriodKey {
         let totalBudget = Self.nonEmpty(fields["budget_total"]).flatMap { Decimal(string: $0) } ?? 0
         let periodType = Self.nonEmpty(fields["budget_period"])
             .flatMap { BudgetPeriod(rawValue: $0.lowercased()) } ?? .monthly
@@ -493,7 +498,7 @@ class ImportBackupUseCase {
         return PeriodKey(
             id: UUID(),
             startDate: startDate,
-            endDate: endDate,
+            endDate: isRunning ? endDate.map { PeriodKey.endOfDay($0) } : endDate,
             mappingNode: .activeBucket,
             totalBudget: totalBudget,
             currency: currency,

@@ -20,7 +20,7 @@ Ahora hay un único archivo:
 ```
 Config/Version.xcconfig
 
-APP_VERSION = 1.0.0      // CFBundleShortVersionString — la que ve el usuario
+APP_VERSION = 1.0        // CFBundleShortVersionString — la que ve el usuario
 APP_BUILD   = 1          // CFBundleVersion — el número de build
 
 MARKETING_VERSION = $(APP_VERSION)
@@ -34,6 +34,11 @@ Las reglas de Apple sobre esos dos números:
 - **`APP_BUILD`** sube en **cada** subida a App Store Connect, incluso si la
   versión no cambia. Dos builds con el mismo par versión+build se rechazan al
   subir. Es el error más común en el primer release.
+
+El valor tiene que coincidir con lo que ya está allá arriba: el build 1 subió
+como **1.0** (Xcode todavía leía el valor hardcodeado), así que `APP_VERSION` es
+`1.0`, no `1.0.0`. Para la siguiente subida de la beta, solo
+`./Scripts/bump-version.sh build` → build 2, misma versión 1.0.
 
 ### Conectarlo al proyecto (un paso en Xcode, una vez)
 
@@ -113,7 +118,7 @@ Checklist de lo que App Store Connect exige y que no depende del código:
       `com.serranoie.ios.minus.MinusWidget`, con la capability **App Groups**
       (`group.com.serranoie.ios.minus`) marcada. Con *Automatic signing* y el
       team `D79GDFM88C` seleccionado, Xcode los registra al archivar.
-- [ ] **Registro de la app en App Store Connect**: *My Apps ▸ +* ▸ iOS ▸ nombre,
+- [x] **Registro de la app en App Store Connect** (hecho 2026-12-10): *My Apps ▸ +* ▸ iOS ▸ nombre,
       idioma primario, el bundle ID de arriba y un SKU cualquiera. El build no se
       puede asociar a nada si la app no existe primero.
 
@@ -126,14 +131,16 @@ Checklist de lo que App Store Connect exige y que no depende del código:
 - [ ] **App Privacy** respondido (*App Store Connect ▸ App Privacy*): la app no
       recolecta datos — todo vive en el store local y en el app group. Responder
       "No" a recolección de datos es obligatorio para poder enviar a revisión.
-- [ ] **Privacy manifest**: ya está, en `minus/PrivacyInfo.xcprivacy` y
+- [x] **Privacy manifest**: ya está, en `minus/PrivacyInfo.xcprivacy` y
       `MinusWidget/PrivacyInfo.xcprivacy`. Declara `UserDefaults` con razón
       `CA92.1` (leer/escribir valores propios). Sin ese archivo Apple responde
       con un correo *ITMS-91053: Missing API declaration* después de subir.
-- [ ] **Export compliance**: la app no usa criptografía propia. Para no
-      contestar la pregunta en cada subida, añade
-      `INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO` a
-      `Config/Version.xcconfig` (o a los build settings del target).
+- [x] **Export compliance**: hecho. `INFOPLIST_KEY_ITSAppUsesNonExemptEncryption
+      = NO` está en los dos configs del target `minus`, así que ni Xcode ni App
+      Store Connect vuelven a preguntar. Verificado al declararlo: el proyecto
+      no tiene `URLSession`, `CryptoKit`, CommonCrypto ni ATS configurado — es
+      completamente offline. Si algún día agregas red o cifrado propio, hay que
+      revisar esta declaración.
 - [x] **Deployment target**: bajado de `26.4` a **`18.0`** (2026-12-10), así que
       los testers pueden estar en iPhone XR/XS o posterior. El único API de iOS
       26 que usaba el proyecto (`.glassEffect`) pasa por
