@@ -203,17 +203,6 @@ struct EditorView: View {
 
                                     Button(action: {
                                         pillRowTaps += 1
-                                        router.navigate(to: .subscriptions)
-                                    }) {
-                                        Image(systemName: "repeat")
-                                            .font(.system(size: 20, weight: .semibold))
-                                            .foregroundStyle(Color.minus.textPrimary)
-                                            .frame(width: 44, height: 44)
-                                    }
-                                    .accessibilityLabel("Subscriptions")
-
-                                    Button(action: {
-                                        pillRowTaps += 1
                                         router.navigate(to: .settings)
                                     }) {
                                         Image(systemName: "gearshape")

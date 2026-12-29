@@ -23,6 +23,7 @@ class AnalyticsViewModel {
     private let syncGoalPocketUseCase: SyncGoalPocketUseCase?
     private let getCategoryLimitsUseCase: GetCategoryLimitsUseCase?
     private let setCategoryLimitUseCase: SetCategoryLimitUseCase?
+    private let getPlannedOverviewUseCase: GetSubscriptionsOverviewUseCase?
 
     /// Savings is optional so the categories-graph tests, which care about
     /// nothing else, can build this without a pocket store.
@@ -31,8 +32,16 @@ class AnalyticsViewModel {
         transactionRepo: TransactionRepository,
         pocketRepo: (any SavingsPocketRepository)? = nil,
         savingsPreferencesRepo: (any SavingsPreferencesRepository)? = nil,
-        categoryRepo: (any CategoryRepository)? = nil
+        categoryRepo: (any CategoryRepository)? = nil,
+        occurrenceRepo: (any RecurrentOccurrenceRepository)? = nil
     ) {
+        self.getPlannedOverviewUseCase = occurrenceRepo.map {
+            GetSubscriptionsOverviewUseCase(
+                transactionRepository: transactionRepo,
+                periodRepository: periodRepo,
+                occurrenceRepository: $0
+            )
+        }
         self.getCurrentPeriodUseCase = GetCurrentPeriodIdIUseCase(repository: periodRepo)
         self.getPeriodUseCase = GetPeriodUseCase(repository: periodRepo)
         self.getPeriodAnalyticsUseCase = GetPeriodAnalyticsUseCase(transactionRepository: transactionRepo)
@@ -60,6 +69,20 @@ class AnalyticsViewModel {
         } else {
             self.getCategoryLimitsUseCase = nil
             self.setCategoryLimitUseCase = nil
+        }
+    }
+
+    // MARK: - Planned expenses
+
+    /// Different planned expenses falling in the active period.
+    private(set) var plannedCount = 0
+
+    func loadPlanned() async {
+        guard let getPlannedOverviewUseCase else { return }
+        do {
+            plannedCount = try await getPlannedOverviewUseCase.execute().plannedInPeriodCount
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
@@ -147,7 +170,9 @@ class AnalyticsViewModel {
     }
 
     func load(periodId: UUID? = nil) async {
-        isLoading = true
+        // Coming back from another screen refreshes in place, so the list
+        // keeps its scroll position.
+        isLoading = displayedPeriod == nil
         do {
             let period: PeriodKey?
             if let periodId {

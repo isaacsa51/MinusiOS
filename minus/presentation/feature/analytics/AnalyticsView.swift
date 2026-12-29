@@ -47,15 +47,16 @@ struct AnalyticsView: View {
             }
         }
         .task {
-            guard viewModel == nil else { return }
-            let vm = AnalyticsViewModel(
+            let vm = viewModel ?? AnalyticsViewModel(
                 periodRepo: dependencies.periodRepository,
                 transactionRepo: dependencies.transactionRepository,
                 pocketRepo: dependencies.savingsPocketRepository,
                 savingsPreferencesRepo: dependencies.savingsPreferencesRepository,
-                categoryRepo: dependencies.categoryRepository
+                categoryRepo: dependencies.categoryRepository,
+                occurrenceRepo: dependencies.recurrentOccurrenceRepository
             )
             viewModel = vm
+            await vm.loadPlanned()
             await vm.load(periodId: periodId)
             await vm.loadSavings()
             await vm.loadCategoryLimits()
@@ -117,6 +118,8 @@ struct AnalyticsView: View {
                         )
                     }
 
+                    plannedCard(viewModel)
+
                     SpendingHeatmapCalendar(period: period, dailyTotals: viewModel.analytics.dailyTotals)
 
                     HintTip(
@@ -135,10 +138,31 @@ struct AnalyticsView: View {
                 }
                 .padding(20)
             }
-        } else if viewModel.displayedPeriod == nil {
-            emptyState(message: periodId == nil ? "No active budget period yet." : "Budget period not found.")
         } else {
-            emptyState(message: "No spending recorded for this period yet.")
+            VStack {
+                plannedCard(viewModel)
+                if viewModel.displayedPeriod == nil {
+                    emptyState(message: periodId == nil ? "No active budget period yet." : "Budget period not found.")
+                } else {
+                    emptyState(message: "No spending recorded for this period yet.")
+                }
+            }
+            .padding(20)
+        }
+    }
+
+    /// The only way into the planned expenses, so it stays even at zero or
+    /// before anything has been spent. Past periods have nothing left to plan.
+    @ViewBuilder
+    private func plannedCard(_ viewModel: AnalyticsViewModel) -> some View {
+        if periodId == nil {
+            SummaryLinkCard(
+                value: "\(viewModel.plannedCount)",
+                title: "Planned Expenses",
+                tint: .categorical(at: 6)
+            ) {
+                router.navigate(to: .subscriptions)
+            }
         }
     }
 
