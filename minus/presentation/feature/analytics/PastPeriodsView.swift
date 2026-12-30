@@ -141,6 +141,7 @@ private class PreviewPeriodRepository: PeriodRepository {
     func getPeriod(byExternalId externalId: String) async throws -> PeriodKey? { nil }
     func getActivePeriod() async throws -> PeriodKey? { nil }
     func closePeriod(id: UUID, finalEndDate: Date) async throws {}
+    func deletePeriod(id: UUID) async throws {}
 
     func getAllPeriods() async throws -> [PeriodKey] {
         (0..<3).map { index in

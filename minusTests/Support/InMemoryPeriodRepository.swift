@@ -32,6 +32,10 @@ final class InMemoryPeriodRepository: PeriodRepository {
         storage.values.sorted { $0.startDate > $1.startDate }
     }
 
+    func deletePeriod(id: UUID) async throws {
+        storage[id] = nil
+    }
+
     func closePeriod(id: UUID, finalEndDate: Date) async throws {
         guard let existing = storage[id] else { return }
         storage[id] = PeriodKey(

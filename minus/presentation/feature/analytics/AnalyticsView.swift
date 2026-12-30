@@ -606,6 +606,7 @@ private class PreviewPeriodRepository: PeriodRepository {
     }
     func getAllPeriods() async throws -> [PeriodKey] { [] }
     func closePeriod(id: UUID, finalEndDate: Date) async throws {}
+    func deletePeriod(id: UUID) async throws {}
 }
 
 private class PreviewTransactionRepository: TransactionRepository {

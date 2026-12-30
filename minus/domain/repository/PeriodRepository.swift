@@ -19,4 +19,8 @@ protocol PeriodRepository {
     func getAllPeriods() async throws -> [PeriodKey]
     
     func closePeriod(id: UUID, finalEndDate: Date) async throws
+
+    /// Removes the period itself. Its transactions are the caller's to deal
+    /// with first: they'd be left pointing at nothing.
+    func deletePeriod(id: UUID) async throws
 }

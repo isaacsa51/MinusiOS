@@ -93,6 +93,15 @@ class PeriodReportRepositoryImpl: PeriodRepository {
         }
     }
 
+    func deletePeriod(id: UUID) async throws {
+        let predicate = #Predicate<PeriodEntity> { $0.id == id }
+        for entity in try context.fetch(FetchDescriptor<PeriodEntity>(predicate: predicate)) {
+            context.delete(entity)
+        }
+        try context.save()
+        await refreshWidgets()
+    }
+
     // Reads the expenses rather than assuming none: a period is also saved when
     // it is edited, and by then the heatmap has days to show.
     private func refreshWidgets() async {
