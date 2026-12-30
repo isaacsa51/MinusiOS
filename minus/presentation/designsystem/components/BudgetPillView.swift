@@ -20,10 +20,12 @@ struct BudgetPillView: View {
         GeometryReader { geo in
             ZStack {
                 // Progress fill
-                Capsule()
+                Rectangle()
                     .fill(pillColor.opacity(0.35))
                     .frame(width: geo.size.width * min(CGFloat(progress), 1.0))
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    // A sliver of progress must follow the pill's rounded end.
+                    .clipShape(Capsule())
 
                 // Border
                 Capsule()
