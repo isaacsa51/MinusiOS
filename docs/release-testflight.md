@@ -20,7 +20,7 @@ Ahora hay un único archivo:
 ```
 Config/Version.xcconfig
 
-APP_VERSION = 1.0        // CFBundleShortVersionString — la que ve el usuario
+APP_VERSION = 2.0        // CFBundleShortVersionString — la que ve el usuario
 APP_BUILD   = 1          // CFBundleVersion — el número de build
 
 MARKETING_VERSION = $(APP_VERSION)
@@ -35,34 +35,9 @@ Las reglas de Apple sobre esos dos números:
   versión no cambia. Dos builds con el mismo par versión+build se rechazan al
   subir. Es el error más común en el primer release.
 
-El valor tiene que coincidir con lo que ya está allá arriba: el build 1 subió
-como **1.0** (Xcode todavía leía el valor hardcodeado), así que `APP_VERSION` es
-`1.0`, no `1.0.0`. Para la siguiente subida de la beta, solo
-`./Scripts/bump-version.sh build` → build 2, misma versión 1.0.
-
-### Conectarlo al proyecto (un paso en Xcode, una vez)
-
-El archivo ya existe, pero Xcode todavía no lo lee. Hay que hacer esto a mano:
-
-1. **Añadir el archivo**: `File ▸ Add Files to "minus"…` → selecciona
-   `Config/Version.xcconfig`. Desmarca *Copy items if needed* (ya está en su
-   sitio) y **desmarca todos los targets** — un `.xcconfig` no debe ser miembro
-   de ningún target, solo una referencia en el proyecto.
-2. **Usarlo como base**: selecciona el proyecto (ícono azul) ▸ pestaña **Info** ▸
-   sección **Configurations** ▸ despliega `Debug` y `Release`. En la fila de
-   arriba (la del **proyecto** `minus`, no las de los targets) pon
-   `Based on Configuration File` → **Version**, en ambas configuraciones. Deja
-   las filas de los targets en `None`: así los tres heredan.
-3. **Borrar los valores hardcodeados** que tapan al xcconfig. Para cada target
-   (`minus`, `MinusWidgetExtension`, `minusTests`): **Build Settings** ▸ busca
-   `version` ▸ sección *Versioning* ▸ selecciona la fila **Marketing Version** y
-   pulsa ⌫ (Delete), y lo mismo con **Current Project Version**. Al borrarlas, el
-   valor que queda es el heredado del xcconfig.
-4. **Comprobar**: en el target `minus` ▸ **General** ▸ *Identity* debe aparecer
-   Version `1.0.0` y Build `1`. Si ves `1.0` y `1`, el paso 3 quedó incompleto en
-   ese target.
-
-A partir de ahí, nunca se vuelve a tocar un número en Xcode.
+El archivo es la base de las configuraciones Debug y Release del **proyecto**, y
+los tres targets heredan de ahí. No escribas la versión en *General ▸ Identity*
+de un target: Xcode la guardaría en ese target y taparía la del archivo.
 
 ### Subir la versión
 
