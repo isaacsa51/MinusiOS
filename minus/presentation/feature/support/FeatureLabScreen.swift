@@ -11,17 +11,10 @@ import SwiftUI
 /// do nothing is worse than no lab: it teaches the user that nothing here
 /// works.
 struct FeatureLabScreen: View {
-    @AppStorage("invertHistoryOrder") private var invertHistoryOrder = false
     @State private var didResetTips = false
 
     var body: some View {
         Form {
-            Section {
-                Toggle("Oldest first in history", isOn: $invertHistoryOrder)
-            } footer: {
-                Text("Lists the history from the oldest day down, instead of starting with today.")
-            }
-
             Section {
                 Button("Show tips again") {
                     for key in HintTipKey.all {

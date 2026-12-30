@@ -10,20 +10,30 @@ import Foundation
 class SettingsViewModel {
     var isExporting = false
     var exportedFileURL: URL?
-    var errorMessage: String?
-
     var isImporting = false
-    var importResultMessage: String?
+
+    /// How the last export or import went, for the view to show in an alert.
+    var notice: Notice?
 
     /// A file that has been read and summarized but not applied. Importing
     /// replaces the active budget, so nothing is written until the user has
     /// seen what they're trading.
     var pendingImport: PendingImport?
 
-    /// Set when the import left nothing running — either the file brought no
-    /// budget and there wasn't one, or the one it brought had already ended.
-    /// The view turns this into the new-budget sheet.
-    var needsBudgetSetup = false
+    /// The file the user said yes to, waiting for its sheet to close.
+    private var approvedImport: PendingImport?
+
+    struct Notice {
+        let title: String
+        let message: String
+        /// The import left nothing running — either the file brought no budget
+        /// and there wasn't one, or the one it brought had already ended.
+        var needsBudgetSetup = false
+
+        static func failure(_ error: Error) -> Notice {
+            Notice(title: String(localized: "Error"), message: error.localizedDescription)
+        }
+    }
 
     struct PendingImport: Identifiable {
         let id = UUID()
@@ -31,27 +41,29 @@ class SettingsViewModel {
         let preview: ImportBackupPreview
     }
 
+    private(set) var isLoadingDemo = false
+
+    private let loadDemoPeriodUseCase: LoadDemoPeriodUseCase
     private let exportBackupUseCase: ExportBackupUseCase
     private let importBackupUseCase: ImportBackupUseCase
     private let splitModePreferenceRepository: SplitModePreferenceRepository
     private let creditCardPreferenceRepository: CreditCardPreferenceRepository
-    private let savingsPreferencesRepository: SavingsPreferencesRepository
-    private let syncGoalPocketUseCase: SyncGoalPocketUseCase
-
-    /// Mirrored here so the form can bind to it; every change is written
-    /// straight through.
-    var savingsPreferences: SavingsPreferences
 
     init(
         periodRepo: PeriodRepository,
         transactionRepo: TransactionRepository,
         categoryRepo: CategoryRepository,
         savingsPocketRepo: SavingsPocketRepository,
-        savingsPreferencesRepo: SavingsPreferencesRepository,
         recurrentOccurrenceRepo: RecurrentOccurrenceRepository,
         splitModePreferenceRepo: SplitModePreferenceRepository,
         creditCardPreferenceRepo: CreditCardPreferenceRepository
     ) {
+        self.loadDemoPeriodUseCase = LoadDemoPeriodUseCase(
+            periodRepository: periodRepo,
+            transactionRepository: transactionRepo,
+            categoryRepository: categoryRepo,
+            occurrenceRepository: recurrentOccurrenceRepo
+        )
         self.exportBackupUseCase = ExportBackupUseCase(
             periodRepository: periodRepo,
             transactionRepository: transactionRepo,
@@ -67,39 +79,32 @@ class SettingsViewModel {
         )
         self.splitModePreferenceRepository = splitModePreferenceRepo
         self.creditCardPreferenceRepository = creditCardPreferenceRepo
-        self.savingsPreferencesRepository = savingsPreferencesRepo
-        self.savingsPreferences = savingsPreferencesRepo.getSavingsPreferences()
-        self.syncGoalPocketUseCase = SyncGoalPocketUseCase(
-            pocketRepository: savingsPocketRepo, preferencesRepository: savingsPreferencesRepo
-        )
     }
 
-    /// Writes the preferences through and reconciles the goal pocket, so
-    /// setting a goal here gives the analytics screen something to fill.
-    func updateSavingsPreferences(_ updated: SavingsPreferences) {
-        let previous = savingsPreferences
-        savingsPreferences = updated
-        savingsPreferencesRepository.setSavingsPreferences(updated)
+    /// Replaces the running budget with the demo one. Returns whether it did.
+    func loadDemo() async -> Bool {
+        guard !isLoadingDemo else { return false }
+        isLoadingDemo = true
+        defer { isLoadingDemo = false }
 
-        Task {
-            do {
-                try await syncGoalPocketUseCase.execute(previous: previous, updated: updated)
-            } catch {
-                errorMessage = error.localizedDescription
-            }
+        do {
+            try await loadDemoPeriodUseCase.execute()
+            return true
+        } catch {
+            notice = .failure(error)
+            return false
         }
     }
 
     func exportCSV() async {
         isExporting = true
-        errorMessage = nil
         do {
             let csv = try await exportBackupUseCase.execute(
                 creditCardCutoffDay: creditCardPreferenceRepository.getCutoffDay()
             )
             exportedFileURL = try writeToTempFile(csv)
         } catch {
-            errorMessage = error.localizedDescription
+            notice = .failure(error)
         }
         isExporting = false
     }
@@ -107,8 +112,6 @@ class SettingsViewModel {
     /// Reads the file and summarizes it. Writes nothing.
     func prepareImport(from url: URL) async {
         isImporting = true
-        errorMessage = nil
-        importResultMessage = nil
 
         let didAccess = url.startAccessingSecurityScopedResource()
         defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
@@ -119,7 +122,7 @@ class SettingsViewModel {
                 csv: csv, preview: try importBackupUseCase.preview(csv: csv)
             )
         } catch {
-            errorMessage = error.localizedDescription
+            notice = .failure(error)
         }
         isImporting = false
     }
@@ -128,13 +131,17 @@ class SettingsViewModel {
         pendingImport = nil
     }
 
-    /// Applies the file the user has just been shown.
-    func confirmImport() async {
-        guard let pending = pendingImport else { return }
+    /// Takes the file the user has just been shown, which closes its sheet.
+    func approveImport() {
+        approvedImport = pendingImport
         pendingImport = nil
+    }
+
+    /// Applies the approved file. Does nothing if the sheet was cancelled.
+    func runApprovedImport() async {
+        guard let pending = approvedImport else { return }
+        approvedImport = nil
         isImporting = true
-        errorMessage = nil
-        importResultMessage = nil
 
         do {
             let result = try await importBackupUseCase.execute(csv: pending.csv)
@@ -144,10 +151,13 @@ class SettingsViewModel {
                 creditCardPreferenceRepository.setCreditCardPaymentsEnabled(true)
             }
 
-            importResultMessage = Self.summary(of: result)
-            needsBudgetSetup = result.activePeriod == .needsSetup
+            notice = Notice(
+                title: String(localized: "Import complete"),
+                message: Self.summary(of: result),
+                needsBudgetSetup: result.activePeriod == .needsSetup
+            )
         } catch {
-            errorMessage = error.localizedDescription
+            notice = .failure(error)
         }
         isImporting = false
     }

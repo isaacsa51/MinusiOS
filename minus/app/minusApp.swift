@@ -107,6 +107,8 @@ struct minusApp: App {
                                 SettingsView()
                             case .appearance:
                                 AppearanceScreen()
+                            case .savings:
+                                SavingsSettingsScreen()
                             case .featureLab:
                                 FeatureLabScreen()
                             case .csvGuide:

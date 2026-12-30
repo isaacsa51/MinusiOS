@@ -16,266 +16,97 @@ struct SettingsView: View {
     @AppStorage("useCreditCardPayments") private var useCreditCardPayments = false
     @AppStorage("creditCardCutoffDay") private var creditCardCutoffDay = 0
     @AppStorage("useTransactionNotes") private var useTransactionNotes = false
+    @AppStorage("invertHistoryOrder") private var invertHistoryOrder = false
+    @Environment(\.scenePhase) private var scenePhase
     @State private var viewModel: SettingsViewModel?
-    @State private var goalAmountText = ""
     @State private var isShowingWidgetGallery = false
-    @State private var showCutoffPrompt = false
-    @State private var cutoffDayInput = ""
     @State private var showFileImporter = false
     @State private var reserveUpcomingCharges = false
+    @State private var savings = SavingsPreferences.default
+    @State private var notifications: NotificationPermission?
+    @State private var versionTaps = 0
+    @State private var lastVersionTap = Date.distantPast
+    @State private var isConfirmingDemo = false
 
     var body: some View {
         List {
-            Section {
-                NavigationLink(value: Destinations.appearance) {
-                    HStack(spacing: 12) {
-                        Image(systemName: "paintpalette")
-                            .foregroundStyle(Color.minus.primaryAction)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Appearance")
-                            Text(themeManager.selectedScheme.displayName)
-                                .font(.footnote)
-                                .foregroundStyle(Color.minus.textSecondary)
-                        }
-                    }
-                }
-            }
-
-            Section("History") {
-                Toggle("Show past period expenses", isOn: $showPastPeriodExpenses)
-                    .tint(Color.minus.primaryAction)
-
-                Text("Shows or hides past budget periods' expenses in the history.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section("Credit Card") {
-                Toggle("Use credit card payments", isOn: $useCreditCardPayments)
-                    .tint(Color.minus.primaryAction)
-
-                if useCreditCardPayments {
-                    Button {
-                        cutoffDayInput = creditCardCutoffDay > 0 ? String(creditCardCutoffDay) : ""
-                        showCutoffPrompt = true
-                    } label: {
-                        HStack {
-                            Text("Cutoff day")
-                                .foregroundStyle(Color.minus.textPrimary)
-                            Spacer()
-                            Text(creditCardCutoffDay > 0 ? "\(creditCardCutoffDay)" : "Not set")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-
-                Text("Mark your expenses as credit card charges from the numpad and track them by cutoff day.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section("Notes") {
-                Toggle("Add notes to transactions", isOn: $useTransactionNotes)
-                    .tint(Color.minus.primaryAction)
-
-                Text("Adds an optional note field under the category, so you can record what an expense was actually for. Notes you've already written stay visible in the history if you turn this off.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section("Budget") {
-                Toggle("Reserve upcoming charges", isOn: Binding(
-                    get: { reserveUpcomingCharges },
-                    set: { newValue in
-                        reserveUpcomingCharges = newValue
-                        dependencies.reservedChargesPreferenceRepository
-                            .setReserveUpcomingChargesEnabled(newValue)
-                    }
-                ))
-                .tint(Color.minus.primaryAction)
-
-                Text("Sets aside every recurring charge due later in the current period from day one, instead of deducting each one on its due date. Your remaining budget and daily amount will only show what is truly free to spend.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section("Savings") {
-                if let viewModel {
-                    Picker("Split", selection: Binding(
-                        get: { viewModel.savingsPreferences.preset },
-                        set: { viewModel.updateSavingsPreferences(viewModel.savingsPreferences.applying($0)) }
-                    )) {
-                        ForEach(SavingsSplitPreset.allCases, id: \.self) { preset in
-                            Text(preset.displayName).tag(preset)
-                        }
-                    }
-
-                    Text("\(viewModel.savingsPreferences.needsPct)% needs · \(viewModel.savingsPreferences.wantsPct)% wants · \(viewModel.savingsPreferences.savingsPct)% savings")
-                        .font(.footnote)
-                        .foregroundStyle(Color.minus.textSecondary)
-
-                    if viewModel.savingsPreferences.preset == .custom {
-                        Stepper(
-                            "Savings \(viewModel.savingsPreferences.savingsPct)%",
-                            value: Binding(
-                                get: { viewModel.savingsPreferences.savingsPct },
-                                set: { newValue in
-                                    var updated = viewModel.savingsPreferences
-                                    updated.savingsPct = newValue
-                                    // Needs and wants share whatever is left,
-                                    // so the three always add up to a budget.
-                                    let remaining = 100 - newValue
-                                    updated.needsPct = (remaining * 5) / 8
-                                    updated.wantsPct = remaining - updated.needsPct
-                                    viewModel.updateSavingsPreferences(updated)
-                                }
-                            ),
-                            in: 0...100,
-                            step: 5
-                        )
-                    }
-
-                    HStack {
-                        Text("Goal")
-                        Spacer()
-                        TextField("None", text: Binding(
-                            get: { goalAmountText },
-                            set: { goalAmountText = $0 }
-                        ))
-                        .keyboardType(.decimalPad)
-                        .multilineTextAlignment(.trailing)
-                        .frame(maxWidth: 140)
-                        .onSubmit { commitGoalAmount(viewModel) }
-                    }
-
-                    Stepper(
-                        viewModel.savingsPreferences.savingsGoalMonths.map {
-                            $0 == 1
-                                ? String(localized: "Over 1 period")
-                                : String(localized: "Over \($0) periods")
-                        } ?? String(localized: "No horizon set"),
-                        value: Binding(
-                            get: { viewModel.savingsPreferences.savingsGoalMonths ?? 6 },
-                            set: { newValue in
-                                var updated = viewModel.savingsPreferences
-                                updated.savingsGoalMonths = newValue
-                                viewModel.updateSavingsPreferences(updated)
-                            }
-                        ),
-                        in: 1...60
-                    )
-                }
-
-                Text("Sets the share of your budget the analytics screen measures you against. A goal also creates a savings pocket to put money into.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section("Data") {
-                Button {
-                    Task { await viewModel?.exportCSV() }
-                } label: {
-                    HStack {
-                        Label("Export CSV backup", systemImage: "square.and.arrow.up")
-                        if viewModel?.isExporting == true {
-                            Spacer()
-                            ProgressView()
-                        }
-                    }
-                }
-                .disabled(viewModel == nil || viewModel?.isExporting == true)
-
-                Button {
-                    showFileImporter = true
-                } label: {
-                    HStack {
-                        Label("Import CSV backup", systemImage: "square.and.arrow.down")
-                        if viewModel?.isImporting == true {
-                            Spacer()
-                            ProgressView()
-                        }
-                    }
-                }
-                .disabled(viewModel == nil || viewModel?.isImporting == true)
-
-                if let errorMessage = viewModel?.errorMessage {
-                    Text(errorMessage)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                }
-
-                if let importResultMessage = viewModel?.importResultMessage {
-                    Text(importResultMessage)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-
-                NavigationLink("How CSV backups work", value: Destinations.csvGuide)
-
-                Text("Export or import your transactions, recurring payments, and budget period data in CSV format, compatible with the Android app.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            Section("More") {
-                Button {
-                    isShowingWidgetGallery = true
-                } label: {
-                    Label("Widgets", systemImage: "square.grid.2x2")
-                }
-
-                NavigationLink(value: Destinations.featureLab) {
-                    Label("Feature lab", systemImage: "flask")
-                }
-
-                NavigationLink(value: Destinations.bugReport) {
-                    Label("Report a problem", systemImage: "ladybug")
-                }
-            }
+            generalSection
+            expenseSection
+            budgetSection
+            historySection
+            dataSection
+            helpSection
         }
         .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.large)
+        .minusTapFeedback(trigger: isConfirmingDemo)
+        .alert("Load demo data?", isPresented: $isConfirmingDemo) {
+            Button("Replace my period", role: .destructive) {
+                Task {
+                    if await viewModel?.loadDemo() == true { router.popToRoot() }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your current period is deleted, with its expenses, income and planned expenses, and a sample one with its own history takes its place. Your finished periods stay. This can't be undone, so export a backup first if you want your period back later.")
+        }
         .sheet(isPresented: $isShowingWidgetGallery) {
             WidgetGallerySheet()
         }
-        .navigationBarTitleDisplayMode(.inline)
+        // Runs again on the way back from another screen, which may have
+        // changed what the rows summarize.
         .task {
             reserveUpcomingCharges = dependencies.reservedChargesPreferenceRepository
                 .isReserveUpcomingChargesEnabled()
+            savings = dependencies.savingsPreferencesRepository.getSavingsPreferences()
             guard viewModel == nil else { return }
-            let vm = SettingsViewModel(
+            viewModel = SettingsViewModel(
                 periodRepo: dependencies.periodRepository,
                 transactionRepo: dependencies.transactionRepository,
                 categoryRepo: dependencies.categoryRepository,
                 savingsPocketRepo: dependencies.savingsPocketRepository,
-                savingsPreferencesRepo: dependencies.savingsPreferencesRepository,
                 recurrentOccurrenceRepo: dependencies.recurrentOccurrenceRepository,
                 splitModePreferenceRepo: dependencies.splitModePreferenceRepository,
                 creditCardPreferenceRepo: dependencies.creditCardPreferenceRepository
             )
-            viewModel = vm
-            if let existing = vm.savingsPreferences.savingsGoalAmount {
-                goalAmountText = "\(existing)"
-            }
         }
-        // The import can leave nothing running — the file brought no budget,
-        // or the one it brought had already ended. Ask rather than dumping the
-        // user back into an editor with no budget behind it.
-        .alert("No budget running", isPresented: Binding(
-            get: { viewModel?.needsBudgetSetup ?? false },
-            set: { if !$0 { viewModel?.needsBudgetSetup = false } }
-        )) {
-            Button("Set one up") {
-                viewModel?.needsBudgetSetup = false
-                router.shouldPresentNewBudgetSheet = true
-                router.popToRoot()
-            }
-            Button("Later", role: .cancel) { viewModel?.needsBudgetSetup = false }
-        } message: {
-            Text("This backup didn't leave an active budget. Set one up to start tracking again.")
+        // The permission is changed outside the app, so it's read again every
+        // time the app comes back to the front.
+        .task(id: scenePhase) {
+            notifications = await NotificationPermission.current()
         }
-        .sheet(item: Binding(
-            get: { viewModel?.pendingImport },
-            set: { if $0 == nil { viewModel?.cancelImport() } }
-        )) { pending in
+        .alert(
+            viewModel?.notice?.title ?? "",
+            isPresented: Binding(
+                get: { viewModel?.notice != nil },
+                set: { if !$0 { viewModel?.notice = nil } }
+            ),
+            presenting: viewModel?.notice
+        ) { notice in
+            // The import can leave nothing running — the file brought no
+            // budget, or the one it brought had already ended. Ask rather than
+            // dumping the user back into an editor with no budget behind it.
+            if notice.needsBudgetSetup {
+                Button("Set one up") {
+                    router.shouldPresentNewBudgetSheet = true
+                    router.popToRoot()
+                }
+                Button("Later", role: .cancel) {}
+            } else {
+                Button("OK") {}
+            }
+        } message: { notice in
+            Text(notice.message)
+        }
+        .sheet(
+            item: Binding(
+                get: { viewModel?.pendingImport },
+                set: { if $0 == nil { viewModel?.cancelImport() } }
+            ),
+            // The import waits for the sheet to go: an alert can't come up
+            // while another presentation is on its way out.
+            onDismiss: { Task { await viewModel?.runApprovedImport() } }
+        ) { pending in
             if let viewModel {
                 ImportPreviewSheet(preview: pending.preview, viewModel: viewModel)
             }
@@ -296,40 +127,232 @@ struct SettingsView: View {
                 case .success(let url):
                     Task { await viewModel?.prepareImport(from: url) }
                 case .failure(let error):
-                    viewModel?.errorMessage = error.localizedDescription
+                    viewModel?.notice = .failure(error)
                 }
             }
         )
-        .alert("Your card's cutoff day", isPresented: $showCutoffPrompt) {
-            TextField("Day of month (1-31)", text: $cutoffDayInput)
-                .keyboardType(.numberPad)
-            Button("Save") {
-                if let day = Int(cutoffDayInput), (1...31).contains(day) {
-                    creditCardCutoffDay = day
-                }
+    }
+
+    // MARK: - Sections
+
+    private var generalSection: some View {
+        Section("General") {
+            NavigationLink(value: Destinations.appearance) {
+                SettingsRow(
+                    "Appearance", systemImage: "paintpalette",
+                    value: themeManager.selectedScheme.displayName
+                )
             }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Enter the day of the month your credit card cuts off.")
+
+            Button {
+                Task {
+                    await notifications?.change()
+                    notifications = await NotificationPermission.current()
+                }
+            } label: {
+                SettingsRow("Notifications", systemImage: "bell", value: notificationsText)
+            }
+            .disabled(notifications == nil)
+
+            Button {
+                isShowingWidgetGallery = true
+            } label: {
+                SettingsRow("Widgets", systemImage: "square.grid.2x2")
+            }
         }
     }
 
-    /// A blank field clears the goal. Anything that doesn't parse is left
-    /// alone rather than silently wiping what was already set.
-    private func commitGoalAmount(_ viewModel: SettingsViewModel) {
-        var updated = viewModel.savingsPreferences
-        let trimmed = goalAmountText.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        if trimmed.isEmpty {
-            updated.savingsGoalAmount = nil
-        } else if let value = Decimal(string: CurrencyInputFormatter.stripFormatting(trimmed)),
-                  value > 0 {
-            updated.savingsGoalAmount = value
-        } else {
-            return
+    private var notificationsText: String? {
+        switch notifications {
+        case .on: return String(localized: "On")
+        case .off: return String(localized: "Off")
+        case .notAsked: return String(localized: "Not set")
+        case nil: return nil
         }
+    }
 
-        viewModel.updateSavingsPreferences(updated)
+    private var expenseSection: some View {
+        Section {
+            Toggle(isOn: $useTransactionNotes) {
+                SettingsLabel("Add notes to transactions", systemImage: "note.text")
+            }
+            .tint(Color.minus.primaryAction)
+
+            Toggle(isOn: $useCreditCardPayments.animation()) {
+                SettingsLabel("Use credit card payments", systemImage: "creditcard")
+            }
+            .tint(Color.minus.primaryAction)
+
+            if useCreditCardPayments {
+                Picker(selection: $creditCardCutoffDay) {
+                    Text("Not set").tag(0)
+                    ForEach(1...31, id: \.self) { day in
+                        Text(verbatim: "\(day)").tag(day)
+                    }
+                } label: {
+                    SettingsLabel("Cutoff day", systemImage: "calendar")
+                }
+            }
+        } header: {
+            Text("Recording expenses")
+        } footer: {
+            Text("Notes you've already written stay visible in the history if you turn them off. Card charges are tracked by your card's cutoff day.")
+        }
+    }
+
+    private var budgetSection: some View {
+        Section {
+            Toggle(isOn: Binding(
+                get: { reserveUpcomingCharges },
+                set: { newValue in
+                    reserveUpcomingCharges = newValue
+                    dependencies.reservedChargesPreferenceRepository
+                        .setReserveUpcomingChargesEnabled(newValue)
+                }
+            )) {
+                SettingsLabel("Reserve upcoming charges", systemImage: "lock")
+            }
+            .tint(Color.minus.primaryAction)
+
+            NavigationLink(value: Destinations.savings) {
+                SettingsRow(
+                    "Savings", systemImage: "banknote",
+                    value: "\(savings.preset.displayName) · \(savings.savingsPct)%"
+                )
+            }
+        } header: {
+            Text("Budget")
+        } footer: {
+            Text("Reserving sets aside the period's recurring charges from day one, so you only see what's truly free to spend.")
+        }
+    }
+
+    private var historySection: some View {
+        Section {
+            Toggle(isOn: $showPastPeriodExpenses) {
+                SettingsLabel("Show past period expenses", systemImage: "clock.arrow.circlepath")
+            }
+            .tint(Color.minus.primaryAction)
+
+            Toggle(isOn: $invertHistoryOrder) {
+                SettingsLabel("Oldest first", systemImage: "arrow.up.arrow.down")
+            }
+            .tint(Color.minus.primaryAction)
+        } header: {
+            Text("History")
+        } footer: {
+            Text("Lists the history from the oldest day down, instead of starting with today.")
+        }
+    }
+
+    private var dataSection: some View {
+        Section {
+            Button {
+                Task { await viewModel?.exportCSV() }
+            } label: {
+                SettingsRow(
+                    "Export CSV backup", systemImage: "square.and.arrow.up",
+                    isBusy: viewModel?.isExporting == true
+                )
+            }
+            .disabled(viewModel == nil || viewModel?.isExporting == true)
+
+            Button {
+                showFileImporter = true
+            } label: {
+                SettingsRow(
+                    "Import CSV backup", systemImage: "square.and.arrow.down",
+                    isBusy: viewModel?.isImporting == true
+                )
+            }
+            .disabled(viewModel == nil || viewModel?.isImporting == true)
+
+            NavigationLink(value: Destinations.csvGuide) {
+                SettingsRow("How CSV backups work", systemImage: "questionmark.circle")
+            }
+        } header: {
+            Text("Data")
+        } footer: {
+            Text("Backups also work with the Android app.")
+        }
+    }
+
+    private var helpSection: some View {
+        Section("Help") {
+            NavigationLink(value: Destinations.bugReport) {
+                SettingsRow("Report a problem", systemImage: "ladybug")
+            }
+
+            NavigationLink(value: Destinations.featureLab) {
+                SettingsRow("Feature lab", systemImage: "flask")
+            }
+
+            SettingsRow(
+                "Version", systemImage: "info.circle", value: AppVersion.displayName,
+                isBusy: viewModel?.isLoadingDemo == true
+            )
+            .contentShape(Rectangle())
+            .onTapGesture(perform: countVersionTap)
+        }
+    }
+
+    /// Tapping the version eight times in a row offers the demo data. A pause
+    /// starts the count again, so stray taps never add up to it.
+    private func countVersionTap() {
+        let now = Date()
+        versionTaps = now.timeIntervalSince(lastVersionTap) < 2 ? versionTaps + 1 : 1
+        lastVersionTap = now
+
+        guard versionTaps >= 8, viewModel?.isLoadingDemo == false else { return }
+        versionTaps = 0
+        isConfirmingDemo = true
+    }
+}
+
+/// One line of the settings list: what it is, and what it's set to.
+private struct SettingsRow: View {
+    let title: LocalizedStringKey
+    let systemImage: String
+    var value: String?
+    var isBusy = false
+
+    init(_ title: LocalizedStringKey, systemImage: String, value: String? = nil, isBusy: Bool = false) {
+        self.title = title
+        self.systemImage = systemImage
+        self.value = value
+        self.isBusy = isBusy
+    }
+
+    var body: some View {
+        LabeledContent {
+            if isBusy {
+                ProgressView()
+            } else if let value {
+                Text(value).foregroundStyle(Color.minus.textSecondary)
+            }
+        } label: {
+            SettingsLabel(title, systemImage: systemImage)
+        }
+    }
+}
+
+/// The icon and name on their own, for toggles and pickers, which place their
+/// control themselves.
+private struct SettingsLabel: View {
+    let title: LocalizedStringKey
+    let systemImage: String
+
+    init(_ title: LocalizedStringKey, systemImage: String) {
+        self.title = title
+        self.systemImage = systemImage
+    }
+
+    var body: some View {
+        Label {
+            Text(title).foregroundStyle(Color.minus.textPrimary)
+        } icon: {
+            Image(systemName: systemImage).foregroundStyle(Color.minus.primaryAction)
+        }
     }
 }
 
@@ -415,10 +438,7 @@ private struct ImportPreviewSheet: View {
 
                 Section {
                     Button("Import") {
-                        Task {
-                            await viewModel.confirmImport()
-                            dismiss()
-                        }
+                        viewModel.approveImport()
                     }
                     .disabled(preview.isBlocked || preview.isEmpty)
 
