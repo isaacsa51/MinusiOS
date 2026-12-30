@@ -11,6 +11,7 @@ import SwiftUI
 struct EditorView: View {
     @Environment(NavigationRouter.self) var router
     @Environment(\.dependencies) private var dependencies
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var viewModel: EditorViewModel?
     @State private var budgetVM: BudgetPeriodViewModel?
     @State private var isShowingBudgetDetailsSheet = false
@@ -40,6 +41,9 @@ struct EditorView: View {
         Task { await budgetVM?.decidePendingSurplus(decision) }
     }
 
+    /// An iPhone on its side, where the numpad goes beside the amount.
+    private var isShort: Bool { verticalSizeClass == .compact }
+
     private static let screenSpace = "editor"
     private let openSheetThreshold: CGFloat = 60
     private let dragResistance: CGFloat = 0.4
@@ -47,264 +51,287 @@ struct EditorView: View {
     var body: some View {
         GeometryReader { geo in
             if let viewModel {
-                VStack(spacing: 0) {
-                    HStack(spacing: 12) {
-                        if viewModel.isEditing {
-                            Button {
-                                pillRowTaps += 1
-                                withAnimation(.easeInOut(duration: 0.2)) {
-                                    viewModel.clearAll()
-                                }
-                            } label: {
-                                BudgetPillView(
-                                    title: "",
-                                    amount: "",
-                                    pillColor: Color.minus.destructive,
-                                    progress: 1.0
-                                )
-                                .overlay {
-                                    Text("Tap here to cancel edit")
-                                        .font(.system(size: 14, weight: .bold))
-                                        .foregroundStyle(Color.minus.destructive)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .transition(.blurReplace)
-                        } else if viewModel.isIncomeOrDecreaseMode {
-                            let pillColor = viewModel.transactionMode == .income
-                                ? Color.minus.success
-                                : Color.minus.primaryAction
-                            let effect = viewModel.transactionMode == .income
-                                ? String(localized: "\(viewModel.amount) will be added")
-                                : String(localized: "\(viewModel.amount) will be subtracted")
-                            Button {
-                                pillRowTaps += 1
-                                withAnimation(.easeInOut(duration: 0.2)) {
-                                    viewModel.clearAll()
-                                }
-                            } label: {
-                                BudgetPillView(
-                                    title: "",
-                                    amount: "",
-                                    pillColor: pillColor,
-                                    progress: 0.0
-                                )
-                                .overlay {
-                                    Text(effect)
-                                        .font(.system(size: 14, weight: .bold))
-                                        .foregroundStyle(pillColor)
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.7)
-                                        .padding(.horizontal, 12)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .transition(.blurReplace)
-                        } else {
-                            BudgetPillView(
-                                title: showUnusedBudgetPrompt
-                                    ? String(localized: "Remaining budget")
-                                    : (budgetVM?.pillTitle ?? "Loading..."),
-                                subtitle: showUnusedBudgetPrompt
-                                    ? String(localized: "Unused budget: \(budgetVM?.pendingSurplusAmount ?? "")")
-                                    : nil,
-                                amount: budgetVM?.pillAmount ?? "...",
-                                pillColor: budgetVM?.pillColor ?? Color.minus.textSecondary,
-                                progress: budgetVM?.spendingProgress ?? 0,
-                                isExceeded: showUnusedBudgetPrompt ? false : (budgetVM?.isExceeded ?? false)
-                            )
-                            .animation(.easeInOut(duration: 0.35), value: showUnusedBudgetPrompt)
-                            .contentShape(Capsule())
-                            // Peer gestures rather than a Button plus a
-                            // simultaneous long press: a Button still fires its
-                            // action when the finger lifts after a long hold,
-                            // which would open both sheets at once.
-                            .onTapGesture {
-                                pillRowTaps += 1
-                                if budgetVM?.hasPendingSurplusDecision == true {
-                                    withAnimation(.easeInOut(duration: 0.25)) { isChoosingSurplus = true }
-                                } else {
-                                    isShowingBudgetDetailsSheet = true
-                                }
-                            }
-                            .onLongPressGesture(minimumDuration: 0.45) {
-                                isShowingBudgetFormulaSheet = true
-                            }
-                            .accessibilityElement(children: .combine)
-                            .accessibilityAddTraits(.isButton)
-                            .accessibilityHint(Text("Opens the period sheet"))
-                            .accessibilityAction(named: Text("How it's calculated")) {
-                                isShowingBudgetFormulaSheet = true
-                            }
-                            .transition(.blurReplace)
-                        }
+                let layout = isShort
+                    ? AnyLayout(HStackLayout(alignment: .top, spacing: 0))
+                    : AnyLayout(VStackLayout(spacing: 0))
 
-                        if !viewModel.isEditing && !viewModel.isIncomeOrDecreaseMode {
-                            Spacer()
-
-                            if viewModel.hasValue {
-                                HStack(spacing: 4) {
-                                    if useCreditCardPayments {
-                                        Button {
-                                            pillRowTaps += 1
-                                            withAnimation(.easeInOut(duration: 0.2)) {
-                                                viewModel.isCreditCardCharge.toggle()
-                                            }
-                                            if viewModel.isCreditCardCharge && creditCardCutoffDay == 0 {
-                                                creditCardCutoffDayInput = ""
-                                                showCreditCardCutoffPrompt = true
-                                            }
-                                        } label: {
-                                            Image(systemName: viewModel.isCreditCardCharge ? "creditcard.fill" : "creditcard")
-                                                .font(.system(size: 24, weight: .semibold))
-                                                .foregroundStyle(
-                                                    viewModel.isCreditCardCharge
-                                                        ? Color.minus.primaryAction
-                                                        : Color.minus.textSecondary
-                                                )
-                                                .frame(width: 44, height: 44)
-                                        }
-                                        .accessibilityLabel("Credit card charge")
-                                        .transition(.blurReplace)
-                                    }
-
+                layout {
+                    VStack(spacing: 0) {
+                        // An iPhone on its side has no room for this row above
+                        // the keyboard.
+                        if !isShort || geo.size.height > 220 {
+                            HStack(spacing: 12) {
+                                if viewModel.isEditing {
                                     Button {
                                         pillRowTaps += 1
                                         withAnimation(.easeInOut(duration: 0.2)) {
-                                            viewModel.isRecurring.toggle()
-                                            if viewModel.isRecurring {
-                                                viewModel.showRecurrenceOptions = true
-                                            }
+                                            viewModel.clearAll()
                                         }
                                     } label: {
-                                        Image(systemName: viewModel.isRecurring ? "repeat.circle.fill" : "repeat.circle")
-                                            .font(.system(size: 24, weight: .semibold))
-                                            .foregroundStyle(
-                                                viewModel.isRecurring
-                                                    ? Color.minus.primaryAction
-                                                    : Color.minus.textSecondary
-                                            )
-                                            .frame(width: 44, height: 44)
+                                        BudgetPillView(
+                                            title: "",
+                                            amount: "",
+                                            pillColor: Color.minus.destructive,
+                                            progress: 1.0
+                                        )
+                                        .overlay {
+                                            Text("Tap here to cancel edit")
+                                                .font(.system(size: 14, weight: .bold))
+                                                .foregroundStyle(Color.minus.destructive)
+                                        }
                                     }
-                                    .accessibilityLabel("Recurring payment")
+                                    .buttonStyle(.plain)
+                                    .transition(.blurReplace)
+                                } else if viewModel.isIncomeOrDecreaseMode {
+                                    let pillColor = viewModel.transactionMode == .income
+                                        ? Color.minus.success
+                                        : Color.minus.primaryAction
+                                    let effect = viewModel.transactionMode == .income
+                                        ? String(localized: "\(viewModel.amount) will be added")
+                                        : String(localized: "\(viewModel.amount) will be subtracted")
+                                    Button {
+                                        pillRowTaps += 1
+                                        withAnimation(.easeInOut(duration: 0.2)) {
+                                            viewModel.clearAll()
+                                        }
+                                    } label: {
+                                        BudgetPillView(
+                                            title: "",
+                                            amount: "",
+                                            pillColor: pillColor,
+                                            progress: 0.0
+                                        )
+                                        .overlay {
+                                            Text(effect)
+                                                .font(.system(size: 14, weight: .bold))
+                                                .foregroundStyle(pillColor)
+                                                .lineLimit(1)
+                                                .minimumScaleFactor(0.7)
+                                                .padding(.horizontal, 12)
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
+                                    .transition(.blurReplace)
+                                } else {
+                                    BudgetPillView(
+                                        title: showUnusedBudgetPrompt
+                                            ? String(localized: "Remaining budget")
+                                            : (budgetVM?.pillTitle ?? "Loading..."),
+                                        subtitle: showUnusedBudgetPrompt
+                                            ? String(localized: "Unused budget: \(budgetVM?.pendingSurplusAmount ?? "")")
+                                            : nil,
+                                        amount: budgetVM?.pillAmount ?? "...",
+                                        pillColor: budgetVM?.pillColor ?? Color.minus.textSecondary,
+                                        progress: budgetVM?.spendingProgress ?? 0,
+                                        isExceeded: showUnusedBudgetPrompt ? false : (budgetVM?.isExceeded ?? false)
+                                    )
+                                    .animation(.easeInOut(duration: 0.35), value: showUnusedBudgetPrompt)
+                                    .contentShape(Capsule())
+                                    // Peer gestures rather than a Button plus a
+                                    // simultaneous long press: a Button still fires its
+                                    // action when the finger lifts after a long hold,
+                                    // which would open both sheets at once.
+                                    .onTapGesture {
+                                        pillRowTaps += 1
+                                        if budgetVM?.hasPendingSurplusDecision == true {
+                                            withAnimation(.easeInOut(duration: 0.25)) { isChoosingSurplus = true }
+                                        } else {
+                                            isShowingBudgetDetailsSheet = true
+                                        }
+                                    }
+                                    .onLongPressGesture(minimumDuration: 0.45) {
+                                        isShowingBudgetFormulaSheet = true
+                                    }
+                                    .accessibilityElement(children: .combine)
+                                    .accessibilityAddTraits(.isButton)
+                                    .accessibilityHint(Text("Opens the period sheet"))
+                                    .accessibilityAction(named: Text("How it's calculated")) {
+                                        isShowingBudgetFormulaSheet = true
+                                    }
                                     .transition(.blurReplace)
                                 }
-                            } else {
-                                HStack(spacing: 12) {
-                                    Button(action: {
-                                        pillRowTaps += 1
-                                        router.navigate(to: .analytics(periodId: nil))
-                                    }) {
-                                        Image(systemName: "chart.line.uptrend.xyaxis")
-                                            .font(.system(size: 20, weight: .semibold))
-                                            .foregroundStyle(Color.minus.textPrimary)
-                                            .frame(width: 44, height: 44)
-                                    }
-                                    .accessibilityLabel("Analytics")
 
-                                    Button(action: {
-                                        pillRowTaps += 1
-                                        router.navigate(to: .settings)
-                                    }) {
-                                        Image(systemName: "gearshape")
-                                            .font(.system(size: 20, weight: .semibold))
-                                            .foregroundStyle(Color.minus.textPrimary)
-                                            .frame(width: 44, height: 44)
+                                if !viewModel.isEditing && !viewModel.isIncomeOrDecreaseMode {
+                                    Spacer()
+
+                                    if viewModel.hasValue {
+                                        HStack(spacing: 4) {
+                                            if useCreditCardPayments {
+                                                Button {
+                                                    pillRowTaps += 1
+                                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                                        viewModel.isCreditCardCharge.toggle()
+                                                    }
+                                                    if viewModel.isCreditCardCharge && creditCardCutoffDay == 0 {
+                                                        creditCardCutoffDayInput = ""
+                                                        showCreditCardCutoffPrompt = true
+                                                    }
+                                                } label: {
+                                                    Image(systemName: viewModel.isCreditCardCharge ? "creditcard.fill" : "creditcard")
+                                                        .font(.system(size: 24, weight: .semibold))
+                                                        .foregroundStyle(
+                                                            viewModel.isCreditCardCharge
+                                                                ? Color.minus.primaryAction
+                                                                : Color.minus.textSecondary
+                                                        )
+                                                        .frame(width: 44, height: 44)
+                                                }
+                                                .accessibilityLabel("Credit card charge")
+                                                .transition(.blurReplace)
+                                            }
+
+                                            Button {
+                                                pillRowTaps += 1
+                                                withAnimation(.easeInOut(duration: 0.2)) {
+                                                    viewModel.isRecurring.toggle()
+                                                    if viewModel.isRecurring {
+                                                        viewModel.showRecurrenceOptions = true
+                                                    }
+                                                }
+                                            } label: {
+                                                Image(systemName: viewModel.isRecurring ? "repeat.circle.fill" : "repeat.circle")
+                                                    .font(.system(size: 24, weight: .semibold))
+                                                    .foregroundStyle(
+                                                        viewModel.isRecurring
+                                                            ? Color.minus.primaryAction
+                                                            : Color.minus.textSecondary
+                                                    )
+                                                    .frame(width: 44, height: 44)
+                                            }
+                                            .accessibilityLabel("Recurring payment")
+                                            .transition(.blurReplace)
+                                        }
+                                    } else {
+                                        HStack(spacing: 12) {
+                                            Button(action: {
+                                                pillRowTaps += 1
+                                                router.navigate(to: .analytics(periodId: nil))
+                                            }) {
+                                                Image(systemName: "chart.line.uptrend.xyaxis")
+                                                    .font(.system(size: 20, weight: .semibold))
+                                                    .foregroundStyle(Color.minus.textPrimary)
+                                                    .frame(width: 44, height: 44)
+                                            }
+                                            .accessibilityLabel("Analytics")
+
+                                            Button(action: {
+                                                pillRowTaps += 1
+                                                router.navigate(to: .settings)
+                                            }) {
+                                                Image(systemName: "gearshape")
+                                                    .font(.system(size: 20, weight: .semibold))
+                                                    .foregroundStyle(Color.minus.textPrimary)
+                                                    .frame(width: 44, height: 44)
+                                            }
+                                            .accessibilityLabel("Settings")
+                                        }
+                                        .transition(.blurReplace)
                                     }
-                                    .accessibilityLabel("Settings")
                                 }
-                                .transition(.blurReplace)
                             }
+                            .animation(.easeInOut(duration: 0.25), value: viewModel.hasValue)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 12)
                         }
-                    }
-                    .animation(.easeInOut(duration: 0.25), value: viewModel.hasValue)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 12)
 
-                    if viewModel.isEditing {
-                        EditingDateHeader(date: Binding(
-                            get: { viewModel.editingDate ?? Date() },
-                            set: { viewModel.editingDate = $0 }
-                        ))
-                        .transition(.blurReplace)
-                    }
-
-                    AmountDisplay(viewModel: viewModel)
-                        .padding(.top, viewModel.isEditing ? 8 : 16)
-                        .offset(y: amountDragOffset)
-                        .contentShape(Rectangle())
-                        .gesture(amountDragGesture)
-
-                    if viewModel.isRecurring {
-                        HStack(spacing: 4) {
-                            Image(systemName: "repeat")
-                                .font(.system(size: 12))
-                            Text(viewModel.selectedFrequency.displayName)
-                                .font(.system(size: 13, weight: .medium))
+                        if viewModel.isEditing {
+                            EditingDateHeader(date: Binding(
+                                get: { viewModel.editingDate ?? Date() },
+                                set: { viewModel.editingDate = $0 }
+                            ))
+                            .transition(.blurReplace)
                         }
-                        .foregroundStyle(Color.minus.primaryAction)
-                        .transition(.opacity)
-                    }
 
-                    Spacer()
+                        AmountDisplay(viewModel: viewModel)
+                            .padding(.top, viewModel.isEditing ? 8 : 16)
+                            .offset(y: amountDragOffset)
+                            .contentShape(Rectangle())
+                            .gesture(amountDragGesture)
 
-                    if viewModel.hasValue {
-                        HintTip(
-                            icon: "arrow.triangle.branch",
-                            text: "Name two categories with a plus — comida+taxi — to split the amount between them.",
-                            storageKey: HintTipKey.editorCategories
+                        if viewModel.isRecurring {
+                            HStack(spacing: 4) {
+                                Image(systemName: "repeat")
+                                    .font(.system(size: 12))
+                                Text(viewModel.selectedFrequency.displayName)
+                                    .font(.system(size: 13, weight: .medium))
+                            }
+                            .foregroundStyle(Color.minus.primaryAction)
+                            .transition(.opacity)
+                        }
+
+                        Spacer()
+
+                        if viewModel.hasValue {
+                            HintTip(
+                                icon: "arrow.triangle.branch",
+                                text: "Name two categories with a plus — comida+taxi — to split the amount between them.",
+                                storageKey: HintTipKey.editorCategories
+                            )
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 8)
+                        }
+
+                        CategoryInputRow(
+                            viewModel: viewModel,
+                            showsNote: useTransactionNotes,
+                            screenSpace: .named(Self.screenSpace)
                         )
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 8)
-                    }
+                        // Its category list opens over everything above it.
+                        .zIndex(1)
 
-                    CategoryInputRow(
-                        viewModel: viewModel,
-                        showsNote: useTransactionNotes,
-                        screenSpace: .named(Self.screenSpace)
-                    )
-                    // Its category list opens over everything above it.
+                        if viewModel.hasValue, !viewModel.splitPreview.isEmpty {
+                            SplitPreviewStrip(
+                                parts: viewModel.splitPreview,
+                                currencySymbol: Currency.find(
+                                    byCode: budgetVM?.activePeriod?.currency ?? ""
+                                )?.symbol ?? "$"
+                            )
+                            .transition(.opacity)
+                        }
+
+                        if viewModel.hasValue, let limit = viewModel.activeCategoryLimit {
+                            CategoryLimitStrip(
+                                status: limit,
+                                pending: viewModel.pendingAmountForLimit,
+                                currencySymbol: Currency.find(
+                                    byCode: budgetVM?.activePeriod?.currency ?? ""
+                                )?.symbol ?? "$"
+                            )
+                            .transition(.opacity)
+                        }
+                    }
+                    // Its category list opens over the numpad's side too.
                     .zIndex(1)
 
-                    if viewModel.hasValue, !viewModel.splitPreview.isEmpty {
-                        SplitPreviewStrip(
-                            parts: viewModel.splitPreview,
-                            currencySymbol: Currency.find(
-                                byCode: budgetVM?.activePeriod?.currency ?? ""
-                            )?.symbol ?? "$"
-                        )
-                        .transition(.opacity)
-                    }
-
-                    if viewModel.hasValue, let limit = viewModel.activeCategoryLimit {
-                        CategoryLimitStrip(
-                            status: limit,
-                            pending: viewModel.pendingAmountForLimit,
-                            currencySymbol: Currency.find(
-                                byCode: budgetVM?.activePeriod?.currency ?? ""
-                            )?.symbol ?? "$"
-                        )
-                        .transition(.opacity)
-                    }
-
-                    if isChoosingSurplus, let budgetVM {
-                        SurplusDecisionPad(
-                            amount: budgetVM.pendingSurplusAmount,
-                            onSpread: { decideSurplus(.spreadOverRemaining) },
-                            onCarry: { decideSurplus(.carryToToday) },
-                            onCancel: { withAnimation(.easeInOut(duration: 0.25)) { isChoosingSurplus = false } }
-                        )
-                        .transition(.blurReplace)
-                    } else {
-                        EditorNumpad(viewModel: viewModel)
+                    Group {
+                        if isChoosingSurplus, let budgetVM {
+                            SurplusDecisionPad(
+                                amount: budgetVM.pendingSurplusAmount,
+                                onSpread: { decideSurplus(.spreadOverRemaining) },
+                                onCarry: { decideSurplus(.carryToToday) },
+                                onCancel: { withAnimation(.easeInOut(duration: 0.25)) { isChoosingSurplus = false } }
+                            )
                             .transition(.blurReplace)
+                        } else {
+                            EditorNumpad(viewModel: viewModel)
+                                .frame(maxHeight: isShort
+                                    ? NumpadMetrics.sideHeight(in: geo.size)
+                                    : NumpadMetrics.height(in: geo.size))
+                                .frame(minHeight: isShort ? NumpadMetrics.sideHeight(in: geo.size) : nil)
+                                .padding(isShort ? .top : .bottom, isShort ? NumpadMetrics.spacing : 20)
+                                .transition(.blurReplace)
+                        }
                     }
+                    // First to get its height; what's above keeps the rest.
+                    .layoutPriority(isShort ? 0 : 1)
                 }
-                .frame(width: geo.size.width, height: geo.size.height)
+                .frame(width: geo.size.width, height: geo.size.height, alignment: isShort ? .top : .center)
                 .coordinateSpace(.named(Self.screenSpace))
             }
         }
-        .ignoresSafeArea(.keyboard)
+        // Upright, the numpad is as tall as the keyboard that replaces it. Side
+        // by side, the inputs have to move up out of its way.
+        .ignoresSafeArea(.keyboard, edges: isShort ? [] : .bottom)
         .background(Color.minus.background.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .task {
@@ -537,7 +564,6 @@ private struct EditorNumpad: View {
                 }
             }
         )
-        .padding(.bottom, 20)
     }
 }
 

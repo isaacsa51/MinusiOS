@@ -8,6 +8,11 @@ import SwiftUI
 struct SpendingHeatmapCalendar: View {
     let period: PeriodKey
     let dailyTotals: [DailyTotal]
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    /// How much the most expensive day stands out. Days are far bigger on an
+    /// iPad, where the same proportion would cover its neighbours.
+    private var hottestDayScale: CGFloat { horizontalSizeClass == .regular ? 1.08 : 1.3 }
 
     private static var calendar: Calendar = {
         var cal = Calendar(identifier: .gregorian)
@@ -80,7 +85,7 @@ struct SpendingHeatmapCalendar: View {
                             lineWidth: isToday ? 2 : 1
                         )
                 )
-                .scaleEffect(isHottestDay ? 1.3 : 1)
+                .scaleEffect(isHottestDay ? hottestDayScale : 1)
                 .zIndex(isHottestDay ? 1 : 0)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(accessibilityLabel(for: day, amount: amount))

@@ -25,7 +25,6 @@ struct NumpadButton: View {
     let label: String?
     let icon: String?
     let type: NumpadButtonType
-    var isTall: Bool = false
     let action: () -> Void
     var onLongPress: (() -> Void)? = nil
 
@@ -34,14 +33,6 @@ struct NumpadButton: View {
     @State private var taps = 0
 
     var body: some View {
-        if isTall {
-            buttonContent
-        } else {
-            buttonContent.aspectRatio(1, contentMode: .fit)
-        }
-    }
-
-    private var buttonContent: some View {
         Button {
             taps += 1
             action()

@@ -174,7 +174,9 @@ struct CategoryInputRow: View {
                     CategoryQuickPick(
                         categories: categories,
                         selectedName: viewModel.categoryText,
-                        maxHeight: available - 16,
+                        // On an iPad there's room for the whole list, but it would
+                        // cover the amount.
+                        maxHeight: min(available - 16, 360),
                         sortAlphabetically: $sortAlphabetically,
                         onPick: pick
                     )
