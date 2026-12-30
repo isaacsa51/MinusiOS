@@ -555,6 +555,32 @@ class EditorViewModel {
     /// Picking a chip replaces only the category being typed — the part after
     /// the last `+` — and leaves a trailing `+` while there are still amounts
     /// without a category of their own.
+    /// The categories to list above the category field, narrowed down to what
+    /// is being typed.
+    ///
+    /// Only the last name of a split counts as being typed, and the ones
+    /// already in it are left out. A name that is already a category isn't a
+    /// search: reopening the field is for changing it, so everything shows.
+    func quickPickCategories(alphabetically: Bool) -> [Category] {
+        var categories = savedCategories
+
+        if !isExistingCategory(categoryText) {
+            let names = categoryText.split(separator: "+", omittingEmptySubsequences: false)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            let query = names.last ?? ""
+            let picked = Set(names.dropLast())
+            let isWholeName = categories.contains { $0.name == query }
+
+            categories = categories.filter { category in
+                !picked.contains(category.name)
+                    && (query.isEmpty || isWholeName || category.name.localizedStandardContains(query))
+            }
+        }
+
+        guard alphabetically else { return categories }
+        return categories.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
     func selectCategory(_ category: Category) {
         categoryText = SplitExpenseCalculator.afterPicking(
             category.name, in: categoryText, input: rawAmount

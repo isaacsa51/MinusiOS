@@ -40,6 +40,7 @@ struct EditorView: View {
         Task { await budgetVM?.decidePendingSurplus(decision) }
     }
 
+    private static let screenSpace = "editor"
     private let openSheetThreshold: CGFloat = 60
     private let dragResistance: CGFloat = 0.4
 
@@ -257,7 +258,13 @@ struct EditorView: View {
                         .padding(.bottom, 8)
                     }
 
-                    CategoryInputRow(viewModel: viewModel, showsNote: useTransactionNotes)
+                    CategoryInputRow(
+                        viewModel: viewModel,
+                        showsNote: useTransactionNotes,
+                        screenSpace: .named(Self.screenSpace)
+                    )
+                    // Its category list opens over everything above it.
+                    .zIndex(1)
 
                     if viewModel.hasValue, !viewModel.splitPreview.isEmpty {
                         SplitPreviewStrip(
@@ -294,6 +301,7 @@ struct EditorView: View {
                     }
                 }
                 .frame(width: geo.size.width, height: geo.size.height)
+                .coordinateSpace(.named(Self.screenSpace))
             }
         }
         .ignoresSafeArea(.keyboard)
