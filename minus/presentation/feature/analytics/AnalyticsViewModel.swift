@@ -74,13 +74,16 @@ class AnalyticsViewModel {
 
     // MARK: - Planned expenses
 
-    /// Different planned expenses falling in the active period.
+    /// Different planned expenses falling in the active period, or every
+    /// running one when none does. Zero only when nothing is planned at all.
     private(set) var plannedCount = 0
 
     func loadPlanned() async {
         guard let getPlannedOverviewUseCase else { return }
         do {
-            plannedCount = try await getPlannedOverviewUseCase.execute().plannedInPeriodCount
+            let overview = try await getPlannedOverviewUseCase.execute()
+            let inPeriod = overview.plannedInPeriodCount
+            plannedCount = inPeriod > 0 ? inPeriod : overview.activeCount
         } catch {
             errorMessage = error.localizedDescription
         }

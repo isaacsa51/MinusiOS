@@ -35,7 +35,7 @@ struct AnalyticsView: View {
         }
         .background(Color.minus.background.ignoresSafeArea())
         .navigationTitle(navigationTitle)
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -151,11 +151,12 @@ struct AnalyticsView: View {
         }
     }
 
-    /// The only way into the planned expenses, so it stays even at zero or
-    /// before anything has been spent. Past periods have nothing left to plan.
+    /// The only way into the planned expenses, so it shows whenever there is
+    /// one, even before anything has been spent. Past periods have nothing left
+    /// to plan.
     @ViewBuilder
     private func plannedCard(_ viewModel: AnalyticsViewModel) -> some View {
-        if periodId == nil {
+        if periodId == nil, viewModel.plannedCount > 0 {
             SummaryLinkCard(
                 value: "\(viewModel.plannedCount)",
                 title: "Planned Expenses",
